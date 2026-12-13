@@ -2786,6 +2786,26 @@ with patch.object(a, "load_catalog", return_value=img_catalog), patch.object(a, 
   asked = a.cmd_use(["best"])
 check("best alone names each kind's pick and sets nothing up", asked == 2 and "  text: model" in said and "  image: picture" in said and "  video: none for this machine yet" in said, repr(said))
 
+brain_entry = dict(entry, voice_brains=["voice-model", "model"])
+brain_catalog = SimpleNamespace(root=img_catalog.root, runtimes=img_catalog.runtimes,
+                                recipes={**img_catalog.recipes, "voice-model": recipe},
+                                best={"class": [brain_entry]})
+check("best keeps Voice brain and text recommendations independent",
+      a.voice_brain_recommendations(brain_catalog, profile) == ["voice-model", "model"]
+      and a.resolve_best(brain_catalog, profile)[0] == "model")
+check("voice_brains takes measured chat recipes only",
+      not a.validate_best(brain_catalog.best, brain_catalog.recipes)
+      and any(".voice_brains" in error and "kind image" in error for error in
+              a.validate_best({"class": [dict(entry, voice_brains=["picture"])]}, brain_catalog.recipes)))
+with patch.object(a, "load_catalog", return_value=brain_catalog), patch.object(a, "machine_profile", return_value=profile), \
+     patch.object(a, "load_model", return_value={"recipe_id": "voice-model"}), patch.object(a, "Lock"), \
+     patch.object(a, "_start", return_value=0) as voice_start, patch.object(a, "_use_setup") as voice_setup, \
+     patch.object(a, "raise_gpu_memory") as raise_limit:
+  result = a.cmd_use(["best", "voice-brain"])
+check("Voice reuses existing setups without changing the agents' default or raising memory limits",
+      result == 0 and voice_start.call_args.args[0].recipe == "voice-model"
+      and voice_start.call_args.args[0].keep_default and not voice_setup.called and not raise_limit.called)
+
 # Status rows say what kind of model they are; an image model's has no context.
 picture_manifest = {"schema": 1, "recipe_id": "picture", "recipe": picture, "runtime": sd_rt, "runtime_id": "sd", "image": sd_rt["image"],
                     "variant": picture_variant, "files": picture_files, "roles": picture_roles, "fileset": "f" * 16, "gpu": gpu["family"], "profile": profile}
