@@ -9,9 +9,10 @@ ARG BASE=docker.io/library/archlinux@sha256:fcee73ea1b96e236248f53a213f71276cc90
 
 FROM ${BASE} AS build
 RUN pacman -Syu --noconfirm --needed base-devel cmake git vulkan-headers vulkan-icd-loader vulkan-radeon vulkan-intel shaderc spirv-headers lame curl busybox
-ARG COMMIT=2af7f6749bb5b3dc17b43a3cb0d5e89c2f83d80d
-RUN git clone https://github.com/betweentwomidnights/sa3.cpp /src \
- && git -C /src checkout --quiet "$COMMIT" \
+ARG COMMIT=a68c8ccf223ffdf69f71ef36ac7636d8c47acb34
+RUN git init /src \
+ && git -C /src fetch --depth 1 https://github.com/betweentwomidnights/sa3.cpp "$COMMIT" \
+ && git -C /src checkout --quiet FETCH_HEAD \
  && git -C /src submodule update --quiet --init --recursive
 COPY patches/ /patches/
 COPY sa3-server.cpp /src/tools/sa3-omarchy-server.cpp
@@ -91,6 +92,7 @@ FROM scratch
 COPY --from=build /rootfs/ /
 COPY --from=build /lame/ /
 COPY --from=build /build/bin/sa3-omarchy-server /usr/bin/sa3-server
+COPY --chmod=0755 sa3-serve /usr/bin/sa3-serve
 COPY --from=build /licenses /usr/share/licenses/sa3.cpp
 COPY patches/ /usr/share/doc/sa3.cpp/patches/
 
@@ -102,4 +104,4 @@ LABEL org.opencontainers.image.source="https://github.com/omacom/omarchy-local-a
 LABEL org.opencontainers.image.description="Stable Audio 3 (sa3.cpp) Vulkan server for omarchy-local-ai"
 LABEL org.opencontainers.image.licenses="MIT"
 EXPOSE 8085
-CMD ["sa3-server", "--host", "0.0.0.0", "--port", "8085", "--models", "/models"]
+CMD ["sa3-serve", "--host", "0.0.0.0", "--port", "8085", "--models", "/models"]
