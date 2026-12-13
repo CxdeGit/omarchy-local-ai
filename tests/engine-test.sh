@@ -2804,7 +2804,7 @@ with patch.object(a, "load_catalog", return_value=brain_catalog), patch.object(a
   result = a.cmd_use(["best", "voice-brain"])
 check("Voice reuses existing setups without changing the agents' default or raising memory limits",
       result == 0 and voice_start.call_args.args[0].recipe == "voice-model"
-      and voice_start.call_args.args[0].keep_default and not voice_setup.called and not raise_limit.called)
+      and voice_start.call_args.args[0].voice_requested > 0 and not voice_setup.called and not raise_limit.called)
 large_voice_variant = {"ctx": 8192, "peak_ram_gib": 25, "peak_gpu_gib": 25}
 small_voice_variant = {"ctx": 8192, "peak_ram_gib": 12, "peak_gpu_gib": 12}
 voice_recipe = dict(recipe, variant=[large_voice_variant, small_voice_variant])
@@ -2831,6 +2831,22 @@ with patch.object(a, "unit_active", return_value=False), patch.object(a, "render
          "already has a live unit")
 check("Voice never rewrites or stops a unit that became active independently",
       not write_voice_unit.called and not stop_voice_unit.called)
+voice_reuse = SimpleNamespace(recipe="voice-model", voice_requested=1.0)
+with patch.object(a, "resolve_model", return_value=voice_manifest), patch.object(a, "unit_active", return_value=False), \
+     patch.object(a, "unit_props", return_value={"ActiveState": "deactivating"}), patch.object(a, "systemctl") as start_voice_unit:
+  raises("Voice cannot restart a stopped setup while its unit is deactivating",
+         lambda: a._start(voice_reuse, brain_catalog, profile), "is stopping")
+check("refusing a stopping unit requests no start", not start_voice_unit.called)
+with patch.object(a, "resolve_model", return_value=dict(voice_manifest, gpu=gpu["family"])), \
+     patch.object(a, "unit_active", return_value=False), patch.object(a, "unit_props", return_value={"ActiveState": "inactive"}), \
+     patch.object(a, "stop_requested", side_effect=[False, False, True]) as stopping, \
+     patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "repair_unit_hooks"), \
+     patch.object(a, "check_headroom", return_value=(24, 24)), patch.object(a, "peer_free_gib"), \
+     patch.object(a, "write_status"), patch.object(a, "systemctl") as start_voice_unit:
+  result = a._start(voice_reuse, brain_catalog, profile)
+check("Voice honors a stop immediately before submitting its start job",
+      result == 1 and all(call.args[1] == 1_000 for call in stopping.call_args_list)
+      and [call.args[0] for call in start_voice_unit.call_args_list] == ["reset-failed"])
 
 # Status rows say what kind of model they are; an image model's has no context.
 picture_manifest = {"schema": 1, "recipe_id": "picture", "recipe": picture, "runtime": sd_rt, "runtime_id": "sd", "image": sd_rt["image"],

@@ -4602,6 +4602,7 @@ def cmd_use(argv):
   parser.add_argument("--detach", action="store_true", help="set it up in the background; the local models panel shows its progress")
   parser.add_argument("--for-voice", action="store_true", help="reuse an existing setup and keep the agents' default text model selected")
   args = parser.parse_args(argv)
+  requested = time.time()
   if args.kind == "voice-brain":
     args.for_voice = True
   catalog = load_catalog()
@@ -4663,7 +4664,7 @@ def cmd_use(argv):
     with Lock():
       if args.for_voice:
         if load_model(rid) is not None:
-          return _start(argparse.Namespace(recipe=rid, keep_default=True), catalog, profile)
+          return _start(argparse.Namespace(recipe=rid, voice_requested=requested), catalog, profile)
         require_idle_voice_unit(rid)
         variant = admit_voice_variant(catalog.recipes[rid], variant, profile, gpu, args.ctx)
         require_idle_voice_unit(rid)
@@ -5720,17 +5721,23 @@ def cmd_start(argv):
 def _start(args, catalog, profile):
   manifest = resolve_model(args.recipe)
   rid = manifest["recipe_id"]
+  voice_requested = getattr(args, "voice_requested", None)
   if unit_active(rid):
     say(f"{rid} is already running at {endpoint(rid)}")
     return 0
+  if voice_requested is not None:
+    if unit_props(rid, "ActiveState").get("ActiveState") == "deactivating" or stop_requested(rid, voice_requested * 1000):
+      raise LocalError(f"{rid} is stopping")
   # Here too, not only at refresh: refresh may be what the old hooks failed to run.
   repair_unit_hooks()
   gpu = choose_gpu(profile, manifest["gpu"])
   # Shown as loading from the click on; the memory checks below take seconds.
   clear_error(rid)
-  with contextlib.suppress(FileNotFoundError):
-    os.unlink(stop_requested_path(rid))
+  if voice_requested is None:
+    with contextlib.suppress(FileNotFoundError):
+      os.unlink(stop_requested_path(rid))
   started = time.time()
+  requested = voice_requested if voice_requested is not None else started
   write_status(catalog, profile, {rid: "activating"})
   evict_idle_weights(keep=[rid])
   try:
@@ -5743,16 +5750,21 @@ def _start(args, catalog, profile):
     record_error(rid, error.short)
     write_status(catalog, profile)
     raise
-  if stop_requested(rid, started * 1000):
+  if stop_requested(rid, requested * 1000):
     write_status(catalog, profile)
     say(f"{rid} was stopped before it finished loading")
     return 1
   before_peer = peer_free_gib(manifest)
   systemctl("reset-failed", unit_name(rid))
-  result = systemctl("start", unit_name(rid))
-  if not getattr(args, "keep_default", False):
+  if voice_requested is not None and stop_requested(rid, requested * 1000):
+    write_status(catalog, profile)
+    say(f"{rid} was stopped before it finished loading")
+    return 1
+  start_args = ["--job-mode=fail"] if voice_requested is not None else []
+  result = systemctl("start", *start_args, unit_name(rid))
+  if voice_requested is None:
     remember_last(manifest)
-  if result.returncode != 0 and stop_requested(rid, started * 1000):
+  if result.returncode != 0 and stop_requested(rid, requested * 1000):
     write_status(catalog, profile)
     say(f"{rid} was stopped before it finished loading")
     return 1
