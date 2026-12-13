@@ -4601,8 +4601,10 @@ def cmd_use(argv):
   parser.add_argument("--seed", help="reuse matching files from this directory before downloading")
   parser.add_argument("--detach", action="store_true", help="set it up in the background; the local models panel shows its progress")
   parser.add_argument("--for-voice", action="store_true", help="reuse an existing setup and keep the agents' default text model selected")
+  parser.add_argument("--voice-requested-ms", type=int, help=argparse.SUPPRESS)
   args = parser.parse_args(argv)
-  requested = time.time()
+  now_ms = time.time_ns() // 1_000_000
+  args.voice_requested_ms = min(args.voice_requested_ms or now_ms, now_ms)
   if args.kind == "voice-brain":
     args.for_voice = True
   catalog = load_catalog()
@@ -4664,7 +4666,7 @@ def cmd_use(argv):
     with Lock():
       if args.for_voice:
         if load_model(rid) is not None:
-          return _start(argparse.Namespace(recipe=rid, voice_requested=requested), catalog, profile)
+          return _start(argparse.Namespace(recipe=rid, voice_requested_ms=args.voice_requested_ms), catalog, profile)
         require_idle_voice_unit(rid)
         variant = admit_voice_variant(catalog.recipes[rid], variant, profile, gpu, args.ctx)
         require_idle_voice_unit(rid)
@@ -4717,7 +4719,7 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
       command.append(f"--setenv={name}")
   command += [entry, "use", rid]
   if for_voice:
-    command.append("--for-voice")
+    command.extend(["--for-voice", "--voice-requested-ms", str(args.voice_requested_ms)])
   ctx = args.ctx or (variant.get("ctx") if variant and not for_voice else None)
   if ctx:
     command += ["--ctx", str(ctx)]
@@ -5721,23 +5723,23 @@ def cmd_start(argv):
 def _start(args, catalog, profile):
   manifest = resolve_model(args.recipe)
   rid = manifest["recipe_id"]
-  voice_requested = getattr(args, "voice_requested", None)
+  voice_requested_ms = getattr(args, "voice_requested_ms", None)
   if unit_active(rid):
     say(f"{rid} is already running at {endpoint(rid)}")
     return 0
-  if voice_requested is not None:
-    if unit_props(rid, "ActiveState").get("ActiveState") == "deactivating" or stop_requested(rid, voice_requested * 1000):
+  if voice_requested_ms is not None:
+    if unit_props(rid, "ActiveState").get("ActiveState") == "deactivating" or stop_requested(rid, voice_requested_ms):
       raise LocalError(f"{rid} is stopping")
   # Here too, not only at refresh: refresh may be what the old hooks failed to run.
   repair_unit_hooks()
   gpu = choose_gpu(profile, manifest["gpu"])
   # Shown as loading from the click on; the memory checks below take seconds.
   clear_error(rid)
-  if voice_requested is None:
+  if voice_requested_ms is None:
     with contextlib.suppress(FileNotFoundError):
       os.unlink(stop_requested_path(rid))
   started = time.time()
-  requested = voice_requested if voice_requested is not None else started
+  requested_ms = voice_requested_ms if voice_requested_ms is not None else started * 1000
   write_status(catalog, profile, {rid: "activating"})
   evict_idle_weights(keep=[rid])
   try:
@@ -5750,21 +5752,26 @@ def _start(args, catalog, profile):
     record_error(rid, error.short)
     write_status(catalog, profile)
     raise
-  if stop_requested(rid, requested * 1000):
+  if stop_requested(rid, requested_ms):
     write_status(catalog, profile)
     say(f"{rid} was stopped before it finished loading")
     return 1
   before_peer = peer_free_gib(manifest)
   systemctl("reset-failed", unit_name(rid))
-  if voice_requested is not None and stop_requested(rid, requested * 1000):
+  if voice_requested_ms is not None and stop_requested(rid, requested_ms):
     write_status(catalog, profile)
     say(f"{rid} was stopped before it finished loading")
     return 1
-  start_args = ["--job-mode=fail"] if voice_requested is not None else []
+  start_args = ["--job-mode=fail"] if voice_requested_ms is not None else []
   result = systemctl("start", *start_args, unit_name(rid))
-  if voice_requested is None:
+  if voice_requested_ms is None:
     remember_last(manifest)
-  if result.returncode != 0 and stop_requested(rid, requested * 1000):
+  elif result.returncode == 0 and stop_requested(rid, requested_ms):
+    stop_unit(rid)
+    write_status(catalog, profile)
+    say(f"{rid} was stopped before it finished loading")
+    return 1
+  if result.returncode != 0 and stop_requested(rid, requested_ms):
     write_status(catalog, profile)
     say(f"{rid} was stopped before it finished loading")
     return 1

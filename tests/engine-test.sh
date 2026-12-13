@@ -2804,7 +2804,7 @@ with patch.object(a, "load_catalog", return_value=brain_catalog), patch.object(a
   result = a.cmd_use(["best", "voice-brain"])
 check("Voice reuses existing setups without changing the agents' default or raising memory limits",
       result == 0 and voice_start.call_args.args[0].recipe == "voice-model"
-      and voice_start.call_args.args[0].voice_requested > 0 and not voice_setup.called and not raise_limit.called)
+      and voice_start.call_args.args[0].voice_requested_ms > 0 and not voice_setup.called and not raise_limit.called)
 large_voice_variant = {"ctx": 8192, "peak_ram_gib": 25, "peak_gpu_gib": 25}
 small_voice_variant = {"ctx": 8192, "peak_ram_gib": 12, "peak_gpu_gib": 12}
 voice_recipe = dict(recipe, variant=[large_voice_variant, small_voice_variant])
@@ -2831,7 +2831,7 @@ with patch.object(a, "unit_active", return_value=False), patch.object(a, "render
          "already has a live unit")
 check("Voice never rewrites or stops a unit that became active independently",
       not write_voice_unit.called and not stop_voice_unit.called)
-voice_reuse = SimpleNamespace(recipe="voice-model", voice_requested=1.0)
+voice_reuse = SimpleNamespace(recipe="voice-model", voice_requested_ms=1_000)
 with patch.object(a, "resolve_model", return_value=voice_manifest), patch.object(a, "unit_active", return_value=False), \
      patch.object(a, "unit_props", return_value={"ActiveState": "deactivating"}), patch.object(a, "systemctl") as start_voice_unit:
   raises("Voice cannot restart a stopped setup while its unit is deactivating",
@@ -2847,6 +2847,11 @@ with patch.object(a, "resolve_model", return_value=dict(voice_manifest, gpu=gpu[
 check("Voice honors a stop immediately before submitting its start job",
       result == 1 and all(call.args[1] == 1_000 for call in stopping.call_args_list)
       and [call.args[0] for call in start_voice_unit.call_args_list] == ["reset-failed"])
+with patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=1)), \
+     patch.object(a.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as detach_voice:
+  result = a.detach_use("voice-model", SimpleNamespace(for_voice=True, voice_requested_ms=1_000, ctx=None, gpu=None, seed=None), recipe)
+check("detached Voice carries the original timestamp to the setup unit",
+      result == 0 and detach_voice.call_args.args[0][-3:] == ["--for-voice", "--voice-requested-ms", "1000"])
 
 # Status rows say what kind of model they are; an image model's has no context.
 picture_manifest = {"schema": 1, "recipe_id": "picture", "recipe": picture, "runtime": sd_rt, "runtime_id": "sd", "image": sd_rt["image"],
