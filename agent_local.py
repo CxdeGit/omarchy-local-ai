@@ -2024,12 +2024,19 @@ def partial_path(record):
   return os.path.join(data_dir(), "staging", os.path.basename(blob_path(record)) + ".part")
 
 
-def partial_disk_bytes(record):
+def partial_info(part):
   try:
-    info = os.stat(partial_path(record), follow_symlinks=False)
+    info = os.lstat(part)
   except FileNotFoundError:
-    return 0
-  if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > record["size"]:
+    return None
+  if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+    raise LocalError(f"Can't resume download: {part} isn't a regular staging file with one link. Remove it and retry.")
+  return info
+
+
+def partial_disk_bytes(record):
+  info = partial_info(partial_path(record))
+  if info is None or info.st_size > record["size"]:
     return 0
   # Credit only blocks the partial already occupies, in case it is sparse or compressed.
   return min(info.st_size, info.st_blocks * 512)
@@ -2180,8 +2187,9 @@ def download(record, progress, cancel=None):
       progress.resumed(-counted)
       counted = 0
 
-  if os.path.exists(part):
-    part_size = os.path.getsize(part)
+  info = partial_info(part)
+  if info is not None:
+    part_size = info.st_size
     if part_size > record["size"]:
       os.unlink(part)
     elif part_size == record["size"]:

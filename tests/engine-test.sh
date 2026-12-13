@@ -1918,6 +1918,11 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
   check("a partial resumes when only the remaining bytes fit on disk", asked == [f"bytes={5 * step}-", f"bytes={7 * step}-"], repr(asked))
   check("destinations for the same blob share a download", (resumed_set / "m.gguf").read_bytes() == whole
         and (resumed_set / "m.gguf").samefile(resumed_set / "copy.gguf"))
+  linked_record = dict(cut_record, sha256=hashlib.sha256(whole[::-1]).hexdigest())
+  linked_part = Path(a.partial_path(linked_record))
+  linked_part.symlink_to(cut_part)
+  raises("a staging symlink is refused even if its target is missing",
+         lambda: a.materialize("resume", [linked_record], {}), "regular staging file")
 
 # Pre-sizing the runtime image reserves its download and unpack share upfront, skipped
 # layers don't spike download speed, and unpacking advances the bar without faking speed.
