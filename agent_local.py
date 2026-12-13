@@ -28,6 +28,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -2019,6 +2020,21 @@ def blob_path(record):
   return os.path.join(data_dir(), "blobs", "sha256", record["sha256"])
 
 
+def partial_path(record):
+  return os.path.join(data_dir(), "staging", os.path.basename(blob_path(record)) + ".part")
+
+
+def partial_disk_bytes(record):
+  try:
+    info = os.stat(partial_path(record), follow_symlinks=False)
+  except FileNotFoundError:
+    return 0
+  if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > record["size"]:
+    return 0
+  # Credit only blocks the partial already occupies, in case it is sparse or compressed.
+  return min(info.st_size, info.st_blocks * 512)
+
+
 def _hasher(record):
   if "sha256" in record:
     return hashlib.sha256(), record["sha256"]
@@ -2152,8 +2168,8 @@ def download(record, progress, cancel=None):
   if cancel and cancel.is_set():
     raise _Cancelled()
   urls = weight_urls(record)
-  staging = ensure_dir(os.path.join(data_dir(), "staging"))
-  part = os.path.join(staging, os.path.basename(blob_path(record)) + ".part")
+  part = partial_path(record)
+  ensure_dir(os.path.dirname(part))
   counted = 0
 
   def reset_part():
@@ -2378,16 +2394,26 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
   """Fetch a run's files and link them into their own file-set directory.
   Returns the file set id the unit mounts."""
   validate_files(files, roles)
-  missing = [record for record in files if not os.path.isfile(blob_path(record))]
-  missing = [record for record in missing if not adopt_seed(record, seed_dir)]
+  missing_blobs = {}
+  for record in files:
+    path = blob_path(record)
+    if not os.path.isfile(path):
+      if adopt_seed(record, seed_dir):
+        missing_blobs.pop(path, None)
+      else:
+        missing_blobs.setdefault(path, record)
+  missing = list(missing_blobs.values())
   if missing and load_installing(rid) is not None:
-    update_installing(rid, partials=[os.path.basename(blob_path(record)) + ".part" for record in missing])
+    update_installing(rid, partials=[os.path.basename(partial_path(record)) for record in missing])
   need = sum(record["size"] for record in missing)
   if need:
     ensure_dir(data_dir())
     free = shutil.disk_usage(data_dir()).free
-    if need + 2 * 2**30 > free:
-      raise LocalError(f"Need {gib(need):.1f} GiB free for downloads, {gib(free):.1f} GiB available in {data_dir()}")
+    remaining = need - sum(partial_disk_bytes(record) for record in missing)
+    required = remaining + 2 * 2**30
+    if required > free:
+      raise LocalError(f"Need {gib(required):.1f} GiB free for downloads ({gib(remaining):.1f} GiB remaining plus 2 GiB reserve), "
+                       f"{gib(free):.1f} GiB available in {data_dir()}")
     say(f"Downloading {len(missing)} file(s), {gib(need):.1f} GiB, from Hugging Face")
     progress = progress or Progress()
     progress.grow(need)
