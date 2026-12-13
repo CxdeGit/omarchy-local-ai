@@ -3549,6 +3549,31 @@ def check_headroom(variant, gpu):
   )
 
 
+def voice_variant(recipe, variant, profile, gpu, ctx):
+  """Choose the largest setup that fits beside existing workloads."""
+  available, gpu_free = free_memory(gpu)
+  uma_free = _uma_vram_free_gib(gpu)
+  for candidate in ordered_variants(recipe, gpu):
+    if ((not ctx or candidate.get("ctx") == ctx) and fits(candidate, profile, gpu)[0]
+        and candidate["peak_gpu_gib"] <= gpu["memory_gib"]
+        and _has_headroom(candidate, available, gpu_free, uma_free)):
+      return candidate
+  return variant
+
+
+def admit_voice_variant(recipe, variant, profile, gpu, ctx):
+  choice = voice_variant(recipe, variant, profile, gpu, ctx)
+  try:
+    check_headroom(choice, gpu)
+  except LocalError:
+    ready = voice_variant(recipe, variant, profile, gpu, ctx)
+    if ready is choice:
+      raise
+    check_headroom(ready, gpu)
+    return ready
+  return choice
+
+
 # ---------------------------------------------------------------- ranks on two machines
 #
 # A paired recipe's file set is materialized here as any other, then copied to the peer over the
@@ -4500,22 +4525,33 @@ def start_unit(rid):
   return time.time() - started
 
 
-def activate(manifest, recipe, runtime, gpu, key, catalog, profile):
+def require_idle_voice_unit(rid):
+  if unit_props(rid, "ActiveState").get("ActiveState", "") not in ("", "inactive", "failed"):
+    raise LocalError(f"{rid} already has a live unit")
+
+
+def activate(manifest, recipe, runtime, gpu, key, catalog, profile, replace_running=True):
   """Start a recipe from a resolved manifest. Other models keep running; a
   failure restores this recipe's previous unit, and restarts it if it ran."""
   rid = manifest["recipe_id"]
   previous_text = open(quadlet_path(rid)).read() if os.path.isfile(quadlet_path(rid)) else None
   was_running = unit_active(rid)
   container_text = render_container(rid, recipe, runtime, manifest["variant"], manifest["roles"], gpu, manifest["fileset"])
-  if was_running:
+  if not replace_running:
+    require_idle_voice_unit(rid)
+  elif was_running:
     say(f"Restarting {rid} with the new setup (its in-flight requests are interrupted)")
     write_status(catalog, profile, {rid: "deactivating"})
     stop_unit(rid)
   clear_error(rid)
+  setting_up = replace_running
   try:
     evict_idle_weights(keep=[rid])
     before_ram, before_gpu = check_headroom(manifest["variant"], gpu)
     before_peer = peer_free_gib(manifest)
+    if not replace_running:
+      require_idle_voice_unit(rid)
+    setting_up = True
     write_unit_files(rid, container_text)
     write_pair_setup(manifest)
     systemctl("reset-failed", unit_name(rid))
@@ -4523,12 +4559,14 @@ def activate(manifest, recipe, runtime, gpu, key, catalog, profile):
     load_seconds = start_unit(rid)
     post_start_checks(rid, key, runtime)
   except (LocalError, subprocess.CalledProcessError) as error:
+    if not setting_up:
+      raise
     stop_unit(rid)
     write_unit_files(rid, previous_text)
     if os.path.exists(pair_setup_path(rid)):
       os.unlink(pair_setup_path(rid))
     write_pair_setup(load_model(rid))
-    if previous_text is not None and was_running:
+    if replace_running and previous_text is not None and was_running:
       say(f"Restoring the previous setup of {rid}")
       systemctl("start", unit_name(rid))
     short = getattr(error, "short", None) or str(error).splitlines()[0]
@@ -4597,7 +4635,7 @@ def cmd_use(argv):
       say(f"{rid} is experimental: kept for trying, and not recommended for any machine")
     elif recipe.get("retired"):
       say(f"{rid} is retired: no longer offered or recommended, and kept so a setup of it keeps working")
-  roomy = roomy_variant(catalog.recipes[rid], variant, profile, gpu)
+  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu)
   if roomy is not variant:
     say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of the GPU's memory, more than what else uses the card leaves: "
         f"setting up the one sized for {roomy['peak_gpu_gib']:g} GiB")
@@ -4611,7 +4649,7 @@ def cmd_use(argv):
   # A first setup shows in the panel from now on: waiting for the lock, then
   # downloading, then loading once activate() writes its pending row.
   fresh = load_model(rid) is None
-  if fresh:
+  if fresh and not args.for_voice:
     if installing_idle(rid):
       begin_installing(rid, catalog.recipes[rid], measured_load)
     # The process carrying the setup is the one remove signals, from now on,
@@ -4623,19 +4661,24 @@ def cmd_use(argv):
       update_installing(rid, pid=os.getpid())
   try:
     with Lock():
-      if args.for_voice and load_model(rid) is not None:
-        return _start(argparse.Namespace(recipe=rid, keep_default=True), catalog, profile)
-      if args.for_voice and unit_active(rid):
-        raise LocalError(f"{rid} is running without a saved setup")
-      if fresh and load_model(rid) is None and load_installing(rid) is None:
+      if args.for_voice:
+        if load_model(rid) is not None:
+          return _start(argparse.Namespace(recipe=rid, keep_default=True), catalog, profile)
+        require_idle_voice_unit(rid)
+        variant = admit_voice_variant(catalog.recipes[rid], variant, profile, gpu, args.ctx)
+        require_idle_voice_unit(rid)
+        owner = (load_installing(rid) or {}).get("pid")
+        if isinstance(owner, int) and owner != os.getpid() and os.path.exists(f"/proc/{owner}"):
+          raise LocalError(f"{rid} is already being set up")
+        begin_installing(rid, catalog.recipes[rid], measured_load)
+        fresh = True
+      elif fresh and load_model(rid) is None and load_installing(rid) is None:
         # remove cleared its record while it waited: nothing to fetch.
         raise LocalError(f"The setup of {rid} was cancelled")
       if fresh:
         # Whoever holds the lock does the work, so it is the one remove signals:
         # a queued retry takes over from the attempt that failed before it.
         update_installing(rid, pid=os.getpid())
-      if args.for_voice:
-        check_headroom(variant, gpu)
       return _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load)
   except KeyboardInterrupt:
     # A caller still waiting on another's setup leaves that setup's record alone.
@@ -4653,11 +4696,12 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
   """Run the setup as a transient user unit, so it outlives the panel or
   terminal that asked for it; its output goes to the journal."""
   unit = install_unit(rid)
+  for_voice = getattr(args, "for_voice", False)
   if systemctl("is-active", "--quiet", unit).returncode == 0:
     say(f"{rid} is already being set up; follow it with: journalctl --user -u {unit} -f")
     return 0
   systemctl("reset-failed", unit)
-  if load_model(rid) is None and installing_idle(rid):
+  if not for_voice and load_model(rid) is None and installing_idle(rid):
     begin_installing(rid, recipe, measured_load)
   entry = ENGINE
   command = ["systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}", f"--description=Set up local model {rid}"]
@@ -4671,9 +4715,9 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
     if env.get(name):
       command.append(f"--setenv={name}")
   command += [entry, "use", rid]
-  if getattr(args, "for_voice", False):
+  if for_voice:
     command.append("--for-voice")
-  ctx = args.ctx or (variant.get("ctx") if variant else None)
+  ctx = args.ctx or (variant.get("ctx") if variant and not for_voice else None)
   if ctx:
     command += ["--ctx", str(ctx)]
   gpu_family = args.gpu or (gpu.get("family") if gpu and gpu.get("family") != "cpu" else None)
@@ -4684,7 +4728,7 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
   result = subprocess.run(command, capture_output=True, text=True, env=env)
   if result.returncode != 0:
     reason = (result.stderr.strip().splitlines() or ["systemd-run failed"])[-1]
-    if load_model(rid) is None:
+    if not for_voice and load_model(rid) is None:
       fail_installing(rid, reason)
     raise LocalError(f"Can't start the setup of {rid}: {reason}")
   say(f"Setting up {rid} in the background; the local models panel shows its progress, or follow it with: journalctl --user -u {unit} -f")
@@ -4693,6 +4737,7 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
 
 def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=None):
   recipe = catalog.recipes[rid]
+  for_voice = getattr(args, "for_voice", False)
   runtime = catalog.runtimes[recipe["runtime"]]
   if runtime.get("tier") == "third-party":
     review = load_review(catalog, runtime)
@@ -4782,6 +4827,8 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
     try:
       check_headroom(variant, gpu)
     except LocalError as error:
+      if for_voice:
+        require_idle_voice_unit(rid)
       write_unit_files(rid, render_container(rid, recipe, runtime, variant, roles, gpu, fileset))
       write_pair_setup(manifest)
       clear_error(rid)
@@ -4803,8 +4850,8 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
       say(f"{first} play in the local models panel or run: omarchy models start {rid}")
       say(f"Manifest: {path}")
       return 0
-  activate(manifest, recipe, runtime, gpu, key, catalog, profile)
-  path = save_model(manifest, keep_default=getattr(args, "for_voice", False))
+  activate(manifest, recipe, runtime, gpu, key, catalog, profile, replace_running=not for_voice)
+  path = save_model(manifest, keep_default=for_voice)
   clear_installing(rid)
   prune_filesets(rid, fileset)
   refresh_list_cache(catalog, profile)

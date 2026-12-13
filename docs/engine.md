@@ -103,7 +103,7 @@ Clean page cache counts as free too (`MemAvailable`). A start that needs more th
 Use, start and removal are serialized. Several models can run at once on distinct,
 stable loopback ports, beginning at 11435.
 
-`use best voice-brain` reuses an existing setup or installs the first hardware-compatible recommendation. Voice can try the ordered recommendations individually with `use --for-voice <recipe>`. This path checks current headroom before downloading, preserves the agents' default, and uses the GPU's current memory limit. Running models keep their memory.
+`use best voice-brain` reuses an existing setup or installs the first hardware-compatible recommendation. Voice can try the ordered recommendations individually with `use --for-voice <recipe>`. This path checks current headroom before downloading, chooses the largest setup that fits the memory available and preserves the agents' default. Running models keep their memory.
 
 Downloads share verified blobs. Each setup materializes an immutable
 `models/<recipe>/<fileset>` directory, always mounted read-only at `/models`.

@@ -2805,6 +2805,32 @@ with patch.object(a, "load_catalog", return_value=brain_catalog), patch.object(a
 check("Voice reuses existing setups without changing the agents' default or raising memory limits",
       result == 0 and voice_start.call_args.args[0].recipe == "voice-model"
       and voice_start.call_args.args[0].keep_default and not voice_setup.called and not raise_limit.called)
+large_voice_variant = {"ctx": 8192, "peak_ram_gib": 25, "peak_gpu_gib": 25}
+small_voice_variant = {"ctx": 8192, "peak_ram_gib": 12, "peak_gpu_gib": 12}
+voice_recipe = dict(recipe, variant=[large_voice_variant, small_voice_variant])
+with patch.object(a, "free_memory", return_value=(24, 24)):
+  check("a new Voice setup can fit a smaller context variant beside running models",
+        a.voice_variant(voice_recipe, large_voice_variant, profile, gpu, None) == small_voice_variant)
+with patch.object(a, "free_memory", side_effect=[(10, 10), (24, 24)]), \
+     patch.object(a, "check_headroom", side_effect=[a.LocalError("waiting for memory"), (24, 24)]):
+  check("Voice rechecks smaller setups when memory opens up during admission",
+        a.admit_voice_variant(voice_recipe, large_voice_variant, profile, gpu, None) == small_voice_variant)
+with patch.object(a, "load_catalog", return_value=brain_catalog), patch.object(a, "machine_profile", return_value=profile), \
+     patch.object(a, "load_model", return_value=None), patch.object(a, "Lock"), \
+     patch.object(a, "unit_props", return_value={"ActiveState": "deactivating"}), \
+     patch.object(a, "begin_installing") as begin_voice_setup, patch.object(a, "_use_setup") as download_voice:
+  raises("Voice skips an existing unit that is stopping", lambda: a.cmd_use(["best", "voice-brain"]), "already has a live unit")
+check("a Voice admission refusal leaves no install row", not begin_voice_setup.called and not download_voice.called)
+with patch.object(a, "unit_active", return_value=False), patch.object(a, "render_container", return_value="unit"), \
+     patch.object(a, "unit_props", side_effect=[{"ActiveState": "inactive"}, {"ActiveState": "active"}]), \
+     patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "check_headroom", return_value=(24, 24)), \
+     patch.object(a, "peer_free_gib"), patch.object(a, "write_unit_files") as write_voice_unit, patch.object(a, "stop_unit") as stop_voice_unit:
+  voice_manifest = {"recipe_id": "voice-model", "variant": small_voice_variant, "roles": {}, "fileset": "abc"}
+  raises("Voice refuses a unit started while admission waited",
+         lambda: a.activate(voice_manifest, recipe, runtime, gpu, "", brain_catalog, profile, replace_running=False),
+         "already has a live unit")
+check("Voice never rewrites or stops a unit that became active independently",
+      not write_voice_unit.called and not stop_voice_unit.called)
 
 # Status rows say what kind of model they are; an image model's has no context.
 picture_manifest = {"schema": 1, "recipe_id": "picture", "recipe": picture, "runtime": sd_rt, "runtime_id": "sd", "image": sd_rt["image"],
