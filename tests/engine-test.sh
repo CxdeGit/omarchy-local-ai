@@ -2703,7 +2703,7 @@ check("best stays the text recommendation, and image models resolve on their own
 rows = {row["id"]: row for row in a.recipe_listing(img_catalog, profile)}
 check("list rows carry their kind and the best of each kind", (rows["picture"]["kind"], rows["model"]["kind"]) == ("image", "text") and rows["picture"]["best"] and rows["model"]["best"]
       and rows["picture"]["available"] and rows["picture"]["context"] is None and rows["picture"]["reason"] == "", repr(rows["picture"]))
-arc_catalog = a.load_catalog()
+arc_catalog = a.load_catalog_dir(os.environ["ENGINE_ROOT"])
 arc_full = "qwen4-35b-a3b-llamacpp"
 arc_fallback = "qwen4-35b-a3b-iq3s-64k-llamacpp-arc"
 for ram, size, gpu_ram, expected, ctx in (
