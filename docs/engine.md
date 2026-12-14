@@ -49,6 +49,8 @@ mapped standard inputs. Catalog strings and paths are validated before use.
 
 ## Catalog formats
 
+Voice recommendations use a language table such as `voice = { en = ["parakeet-kokoro-voice"] }`. Each language inherits its hardware class independently, and the engine tries a fitting CPU recipe when no GPU recipe for that language fits. `omarchy models use best voice --language da` asks for Danish. A voice recipe declares its supported output languages in `voice_languages`. A legacy recipe or list with no language declaration serves English.
+
 The real records are the examples and source of values:
 
 | Path | Rules |

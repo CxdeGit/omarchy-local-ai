@@ -220,8 +220,8 @@ def main() -> None:
     engine.vad.reset("short-frames")
 
     class StubSTT:
-      def transcribe(self, samples: np.ndarray, sample_rate: int = 16000) -> str:
-        return "" if samples.size == 0 else f"ok-{sample_rate}-{samples.size}"
+      def transcribe(self, samples: np.ndarray, sample_rate: int = 16000) -> tuple[str, str]:
+        return ("", "") if samples.size == 0 else (f"ok-{sample_rate}-{samples.size}", "da")
 
     engine.stt = StubSTT()
 
@@ -239,6 +239,7 @@ def main() -> None:
       assert subprocess.run(hc_cmd, env={**os.environ, "VOICE_API_KEY": "secret-key"}).returncode == 0
       st, _, body = _req(port, "GET", "/props", headers=auth)
       assert st == 200 and json.loads(body)["voices"] == ["af_heart", "am_michael", "bf_emma"]
+      assert json.loads(body)["tts_languages"] == ["en"]
 
       # /v1/audio/vad: valid frame + buffered short frame (pending) + reset + oversized check
       pcm512 = b"\x00\x04" * 512
@@ -274,10 +275,16 @@ def main() -> None:
       assert st == 200 and len(body) == 512 and hdrs.get("X-Sample-Rate") == "24000"
       st, _, body = _req(
         port, "POST", "/v1/audio/speech",
-        body=json.dumps({"input": "Hello world.", "voice": "fable", "response_format": "wav"}).encode(),
+        body=json.dumps({"input": "Hello world.", "voice": "fable", "response_format": "wav", "language": "en-GB"}).encode(),
         headers={**auth, "Content-Type": "application/json"},
       )
       assert st == 200 and body[:4] == b"RIFF" and body[8:12] == b"WAVE"
+      st, _, _ = _req(
+        port, "POST", "/v1/audio/speech",
+        body=json.dumps({"input": "Goddag", "language": "da"}).encode(),
+        headers={**auth, "Content-Type": "application/json"},
+      )
+      assert st == 400
       st, _, _ = _req(
         port, "POST", "/v1/audio/speech",
         body=json.dumps({"input": "Hello", "voice": "nonexistent"}).encode(),
@@ -300,8 +307,9 @@ def main() -> None:
       # /v1/audio/transcriptions: empty PCM, raw PCM, and multipart WAV
       st, _, body = _req(port, "POST", "/v1/audio/transcriptions", body=b"", headers=auth)
       assert st == 200 and json.loads(body)["text"] == ""
-      st, _, body = _req(port, "POST", "/v1/audio/transcriptions?sample_rate=16000", body=pcm512, headers=auth)
+      st, _, body = _req(port, "POST", "/v1/audio/transcriptions?sample_rate=16000&language=da", body=pcm512, headers=auth)
       assert st == 200 and json.loads(body)["text"] == "ok-16000-512"
+      assert json.loads(body)["language"] == "da"
       boundary = "----omarchy-smoke"
       mp = (
         f"--{boundary}\r\n"

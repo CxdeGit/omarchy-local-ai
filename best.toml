@@ -8,6 +8,8 @@
 # `recipes` are text models: the agents' default and `use best text`. `images`, `videos`, `music`
 # and `voice` list the models for pictures, clips, songs and speech. `voice_brains` lists text
 # recipes for Voice replies in preference order, with its own `use best voice-brain` command.
+# `voice` keys are speech languages. Each language inherits its own list from smaller classes,
+# then falls back to the CPU class for that language. `use best voice` defaults to English.
 
 # On 32 GB Strix Halo, Inkling 2 Mini's GSQ-RCO IQ3_S build fits in the ~23 GiB left beside
 # the desktop (131K context via Vulkan RADV), alongside pictures and songs. Qwen4's IQ4_XS
@@ -184,4 +186,4 @@ music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 [[class]]
 gpu = "cpu"
 ram_class = 32
-voice = ["parakeet-kokoro-voice"]
+voice = { en = ["parakeet-kokoro-voice"] }

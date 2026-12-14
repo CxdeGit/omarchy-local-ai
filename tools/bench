@@ -2,6 +2,7 @@
 """Maintainer benchmark: run from a checkout against an already running model."""
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -192,6 +193,44 @@ def bench_image(rid, key, active):
   }
 
 
+def bench_voice(rid, key, language, replies):
+  def speech(text):
+    body = {"input": text, "response_format": "pcm", "language": language}
+    request = urllib.request.Request(
+      f"{endpoint(rid)}/audio/speech", data=json.dumps(body).encode(),
+      headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+    )
+    start = time.monotonic()
+    with urllib.request.urlopen(request, timeout=60) as response:
+      first = response.read(2)
+      first_at = time.monotonic()
+      audio_bytes = len(first) + len(response.read())
+      rate = int(response.headers["X-Sample-Rate"])
+    if audio_bytes == 0 or rate <= 0:
+      raise LocalError("The server answered without speech")
+    return first_at - start, time.monotonic() - start, audio_bytes / (2 * rate)
+
+  speech(replies[0][0])
+  first_times = []
+  elapsed = audio_seconds = 0
+  for _ in range(3):
+    for clauses in replies:
+      for index, clause in enumerate(clauses):
+        first, total, seconds = speech(clause)
+        if index == 0:
+          first_times.append(first)
+        elapsed += total
+        audio_seconds += seconds
+  first_times.sort()
+  return {
+    "language": language,
+    "samples": len(first_times),
+    "first_audio_p50_ms": round(first_times[math.ceil(len(first_times) * 0.5) - 1] * 1000, 1),
+    "first_audio_p90_ms": round(first_times[math.ceil(len(first_times) * 0.9) - 1] * 1000, 1),
+    "tts_rtf": round(elapsed / audio_seconds, 4),
+  }
+
+
 def nvidia_process_mib(container):
   """The GPU memory the container's processes hold, in MiB, as nvidia-smi counts it; 0 when it can't say."""
   try:
@@ -207,11 +246,22 @@ def cmd_bench(argv):
   parser = argparse.ArgumentParser(prog="tools/bench")
   parser.add_argument("recipe", nargs="?", help="the running model (default: the last one started)")
   parser.add_argument("--output", help="write the measurement record here (default: print it)")
+  parser.add_argument("--voice-replies", help="a UTF-8 file with one reply per line and | between clauses")
+  parser.add_argument("--language", default="en", help="language of the voice replies")
   args = parser.parse_args(argv)
   active = resolve_model(args.recipe, running_only=True)
-  image = manifest_kind(active) == "image"
+  kind = manifest_kind(active)
+  image = kind == "image"
+  voice = kind == "voice"
+  if voice:
+    if not args.voice_replies:
+      parser.error("a voice benchmark needs --voice-replies")
+    with open(args.voice_replies, encoding="utf-8") as handle:
+      replies = [line.strip().split("|") for line in handle if line.strip()]
+    if not replies or any(not clause.strip() for reply in replies for clause in reply):
+      parser.error("the voice reply file needs nonempty replies and clauses")
   corpus = os.path.join(ROOT, "bench", "context.txt")
-  if not image and not os.path.isfile(corpus):
+  if not (image or voice) and not os.path.isfile(corpus):
     raise LocalError("The checkout has no bench/context.txt prompt corpus")
   with open(key_path()) as handle:
     key = handle.read().strip()
@@ -237,8 +287,13 @@ def cmd_bench(argv):
     if image:
       # Not under "image", which names the runtime image the record was measured with.
       timings = {"generation": bench_image(rid, key, active)}
+      method = f"tools/bench: 1 warmup, then {BENCH_IMAGES} {BENCH_IMAGE_SIZE}x{BENCH_IMAGE_SIZE} images through /v1/images/generations at the recipe's default steps, the median kept"
+    elif voice:
+      timings = {"voice": bench_voice(rid, key, args.language, replies)}
+      method = "tools/bench: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and synthesis time divided by audio duration"
     else:
       timings = bench_text(rid, key, corpus)
+      method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed"
   finally:
     stop.set()
     sampler.join()
@@ -278,8 +333,7 @@ def cmd_bench(argv):
     "fileset": active["fileset"],
     "artifacts": pins,
     **timings,
-    "method": f"tools/bench: 1 warmup, then {BENCH_IMAGES} {BENCH_IMAGE_SIZE}x{BENCH_IMAGE_SIZE} images through /v1/images/generations at the recipe's default steps, the median kept" if image else
-              "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed",
+    "method": method,
   }
   text = toml_dumps(record)
   if args.output:
