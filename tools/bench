@@ -2,6 +2,7 @@
 """Maintainer benchmark: run from a checkout against an already running model."""
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -192,6 +193,60 @@ def bench_image(rid, key, active):
   }
 
 
+def bench_voice(rid, key, language, replies, check_language):
+  def speech(text):
+    body = {"input": text, "response_format": "pcm", "language": language}
+    request = urllib.request.Request(
+      f"{endpoint(rid)}/audio/speech", data=json.dumps(body).encode(),
+      headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+    )
+    start = time.monotonic()
+    with urllib.request.urlopen(request, timeout=60) as response:
+      first = response.read(2)
+      first_at = time.monotonic()
+      pcm = first + response.read()
+      rate = int(response.headers["X-Sample-Rate"])
+      try:
+        synthesis_seconds = float(response.headers.get("X-Elapsed-Ms", "")) / 1000
+      except ValueError:
+        raise LocalError("The voice server did not report synthesis time") from None
+    if not math.isfinite(synthesis_seconds) or synthesis_seconds < 0:
+      raise LocalError("The voice server reported invalid synthesis time")
+    if not pcm or len(pcm) % 2 or rate <= 0:
+      raise LocalError("The server answered without speech")
+    return first_at - start, synthesis_seconds, pcm, rate
+
+  speech(replies[0][0])
+  first_times = []
+  samples = []
+  synthesis_time = audio_seconds = 0
+  for _ in range(3):
+    for clauses in replies:
+      reply_pcm = bytearray()
+      reply_rate = None
+      for index, clause in enumerate(clauses):
+        first, synthesis, pcm, rate = speech(clause)
+        if index == 0:
+          first_times.append(first)
+        synthesis_time += synthesis
+        audio_seconds += len(pcm) / (2 * rate)
+        if check_language:
+          if reply_rate not in (None, rate):
+            raise LocalError("A voice reply changed sample rate between clauses")
+          reply_rate = rate
+          reply_pcm.extend(pcm)
+      if check_language:
+        samples.append((reply_pcm, reply_rate))
+  first_times.sort()
+  return {
+    "language": language,
+    "samples": len(first_times),
+    "first_audio_p50_ms": round(first_times[math.ceil(len(first_times) * 0.5) - 1] * 1000, 1),
+    "first_audio_p90_ms": round(first_times[math.ceil(len(first_times) * 0.9) - 1] * 1000, 1),
+    "tts_rtf": round(synthesis_time / audio_seconds, 4),
+  }, samples
+
+
 def nvidia_process_mib(container):
   """The GPU memory the container's processes hold, in MiB, as nvidia-smi counts it; 0 when it can't say."""
   try:
@@ -207,11 +262,25 @@ def cmd_bench(argv):
   parser = argparse.ArgumentParser(prog="tools/bench")
   parser.add_argument("recipe", nargs="?", help="the running model (default: the last one started)")
   parser.add_argument("--output", help="write the measurement record here (default: print it)")
+  parser.add_argument("--voice-replies", help="a UTF-8 file with one reply per line and | between clauses")
+  parser.add_argument("--language", default="en", help="language of the voice replies")
+  parser.add_argument("--voice-language-id-cache", help="cache directory for the pinned spoken-language classifier")
   args = parser.parse_args(argv)
   active = resolve_model(args.recipe, running_only=True)
-  image = manifest_kind(active) == "image"
+  kind = manifest_kind(active)
+  image = kind == "image"
+  voice = kind == "voice"
+  if voice:
+    if not args.voice_replies:
+      parser.error("a voice benchmark needs --voice-replies")
+    if args.language != "en" and not args.voice_language_id_cache:
+      parser.error("a localized voice benchmark needs --voice-language-id-cache")
+    with open(args.voice_replies, encoding="utf-8") as handle:
+      replies = [line.strip().split("|") for line in handle if line.strip()]
+    if not replies or any(not clause.strip() for reply in replies for clause in reply):
+      parser.error("the voice reply file needs nonempty replies and clauses")
   corpus = os.path.join(ROOT, "bench", "context.txt")
-  if not image and not os.path.isfile(corpus):
+  if not (image or voice) and not os.path.isfile(corpus):
     raise LocalError("The checkout has no bench/context.txt prompt corpus")
   with open(key_path()) as handle:
     key = handle.read().strip()
@@ -237,11 +306,28 @@ def cmd_bench(argv):
     if image:
       # Not under "image", which names the runtime image the record was measured with.
       timings = {"generation": bench_image(rid, key, active)}
+      method = f"tools/bench: 1 warmup, then {BENCH_IMAGES} {BENCH_IMAGE_SIZE}x{BENCH_IMAGE_SIZE} images through /v1/images/generations at the recipe's default steps, the median kept"
+    elif voice:
+      voice_timings, speech_samples = bench_voice(rid, key, args.language, replies, args.voice_language_id_cache)
+      timings = {"voice": voice_timings}
+      method = "tools/bench: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and server-reported synthesis time divided by audio duration"
     else:
       timings = bench_text(rid, key, corpus)
+      method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed"
   finally:
     stop.set()
     sampler.join()
+  if voice and speech_samples:
+    from voice_language_id import MODEL, SpokenLanguage
+
+    classifier = SpokenLanguage(args.voice_language_id_cache)
+    detected = [classifier.classify(pcm, rate)[0] for pcm, rate in speech_samples]
+    if any(code != args.language for code in detected):
+      counts = ", ".join(f"{code}: {detected.count(code)}" for code in sorted(set(detected)))
+      raise LocalError(f"Expected every voice sample in {args.language}. Detected {counts}")
+    voice_timings.update(language_id_model=MODEL, language_id_unit="reply", language_id_checked=len(detected),
+                         language_id_matching=len(detected))
+    method += ". Spoken-language ID on each complete rendered reply after the timing run."
   mem = meminfo()
   pins = []
   for f in active["files"]:
@@ -271,19 +357,18 @@ def cmd_bench(argv):
       "total_gib": round(gib(mem.get("MemTotal", 0)), 1),
       # What the GPU held at its busiest: the load's share plus what generating took on top, or
       # where the driver counts by process, the most the server's processes held.
-      **({"peak_gpu_gib": round(max(held) / 1024, 1) if any(held) else round(observed["gpu_used_gib"] + low_gpu[0] - min(low_gpu), 1)} if (image or not gpu.get("unified")) and (any(held) or observed.get("gpu_used_gib") is not None) else {}),
+      **({"peak_gpu_gib": round(max(held) / 1024, 1) if any(held) else round(observed["gpu_used_gib"] + low_gpu[0] - min(low_gpu), 1)} if (image or voice or not gpu.get("unified")) and (any(held) or observed.get("gpu_used_gib") is not None) else {}),
     },
     "load_seconds": observed.get("load_seconds"),
     # A Hugging Face revision fixes every file's bytes, and the file set hashes the ones used.
     "fileset": active["fileset"],
     "artifacts": pins,
     **timings,
-    "method": f"tools/bench: 1 warmup, then {BENCH_IMAGES} {BENCH_IMAGE_SIZE}x{BENCH_IMAGE_SIZE} images through /v1/images/generations at the recipe's default steps, the median kept" if image else
-              "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed",
+    "method": method,
   }
   text = toml_dumps(record)
   if args.output:
-    write_atomic(args.output, text)
+    write_atomic(os.path.abspath(args.output), text)
     say(f"Wrote {args.output}")
   else:
     print(text)

@@ -8,6 +8,8 @@
 # `recipes` are text models: the agents' default and `use best text`. `images`, `videos`, `music`
 # and `voice` list the models for pictures, clips, songs and speech. `voice_brains` lists text
 # recipes for Voice replies in preference order, with its own `use best voice-brain` command.
+# `voice` keys are speech languages. Each language inherits its own list from smaller classes,
+# then falls back to the CPU class for that language. `use best voice` defaults to English.
 
 # On 32 GB Strix Halo, Inkling 2 Mini's GSQ-RCO IQ3_S build fits in the ~23 GiB left beside
 # the desktop (131K context via Vulkan RADV), alongside pictures and songs. Qwen4's IQ4_XS
@@ -43,6 +45,8 @@ recipes = ["inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
 # Qwen4 reaches its first clause in 0.70 s against Inkling's 2.35 s.
 voice_brains = ["inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
 videos = ["minimax-h3-sdcpp"]
+# Edda uses ROCm. Supertonic 3 INT8 synthesizes Danish on the CPU.
+voice = { da = ["edda-supertonic-voice"] }
 
 # The N1x and the GB10 share these lists (GPU_CLASSES): only memory sets them apart.
 # 128 GB inherits images, videos and music from 64 GB.
@@ -79,6 +83,7 @@ voice_brains = []
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 videos = ["minimax-h3-sdcpp-cuda"]
 music = ["ace-step-1.5-turbo-acestep-cuda"]
+voice = { da = ["edda-supertonic-voice-gb10"] }
 
 # Two DGX Sparks cabled through their ConnectX-7 ports: the pair's own class, tried before either Spark's own.
 # DeepSeek V4.1 Flash decodes nearly twice as fast as GLM-5.3 Flash, leads it at coding and holds 1M tokens;
@@ -191,10 +196,8 @@ vram_class = 16
 images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
 music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 
-# Universal CPU full-duplex voice fallback (Parakeet TDT 0.6B v3 INT8 + Kokoro-82M + Silero VAD v5 +
-# Smart Turn v3.2): runs on any x86_64 or aarch64 machine with no GPU required, and serves as the
-# default `use best voice` pick whenever a machine's GPU class has no GPU voice model of its own.
+# English uses Parakeet and Kokoro on CPU. Danish uses Whisper Small INT8 and Supertonic 3 INT8.
 [[class]]
 gpu = "cpu"
 ram_class = 32
-voice = ["parakeet-kokoro-voice"]
+voice = { en = ["parakeet-kokoro-voice"], da = ["whisper-small-da-supertonic-voice"] }

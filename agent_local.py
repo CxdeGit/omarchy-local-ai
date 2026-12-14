@@ -110,6 +110,7 @@ KINDS = ("text", "image", "video", "music", "voice")
 # models, and the models that make pictures, clips, music and speech beside them.
 BEST_FIELDS = {"text": "recipes", "image": "images", "video": "videos", "music": "music", "voice": "voice"}
 BEST_USES = {**BEST_FIELDS, "voice-brain": "voice_brains"}
+VOICE_LANGUAGE_RE = re.compile(r"[a-z]{2,3}(?:-[A-Z]{2})?")
 # How the engine checks a server it just started answers only with the key: an OpenAI-compatible
 # /v1/models that lists the recipe id, stable-diffusion.cpp's model status reporting ready, or
 # acestep.cpp's / sa3-server's / voice-server's list of the models it found.
@@ -1222,6 +1223,12 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
   kind = recipe_kind(recipe)
   if kind not in KINDS:
     errors.append(f"{where}.kind: must be one of {', '.join(KINDS)}")
+  if "voice_languages" in recipe:
+    languages = recipe["voice_languages"]
+    if (kind != "voice" or not isinstance(languages, list) or not languages
+        or not all(isinstance(code, str) and VOICE_LANGUAGE_RE.fullmatch(code) for code in languages)
+        or len(set(languages)) != len(languages)):
+      errors.append(f"{where}.voice_languages: must list distinct language codes for a voice recipe")
   # An image model that changes a picture by an instruction, given it as a reference image,
   # rather than redrawing it from a description.
   if "edit" in recipe and (not isinstance(recipe["edit"], bool) or kind != "image"):
@@ -1412,7 +1419,43 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
   return errors
 
 
-def validate_best(best, recipes):
+def verified_speech_language(root, hardware, rid, recipe, language, runtime):
+  measured = hardware.get("measured")
+  if not isinstance(measured, str) or not _safe_relpath(measured, "measured", []):
+    return False
+  try:
+    with open(os.path.join(root, measured), "rb") as handle:
+      record = tomllib.load(handle)
+  except (OSError, ValueError):
+    return False
+  voice = record.get("voice")
+  machine = record.get("machine")
+  if not isinstance(voice, dict) or not isinstance(machine, dict):
+    return False
+  recorded_pins = record.get("artifacts")
+  recipe_pins = recipe.get("artifacts")
+  if not isinstance(recorded_pins, list) or not isinstance(recipe_pins, list):
+    return False
+  recorded_revisions = {(str(pin.get("repo")), str(pin.get("revision"))) for pin in recorded_pins if isinstance(pin, dict)}
+  recipe_revisions = {(str(pin.get("repo")), str(pin.get("revision"))) for pin in recipe_pins if isinstance(pin, dict)}
+  classifier = voice.get("language_id_model")
+  checked = voice.get("language_id_checked")
+  return (
+    record.get("recipe") == rid
+    and isinstance(record.get("image"), str)
+    and record.get("image") == runtime.get("image")
+    and machine.get("gpu") == hardware.get("gpu")
+    and recorded_revisions == recipe_revisions
+    and voice.get("language") == language
+    and voice.get("language_id_unit") == "reply"
+    and classifier == "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"
+    and type(checked) is int and checked >= 8
+    and type(voice.get("language_id_matching")) is int
+    and voice["language_id_matching"] == checked
+  )
+
+
+def validate_best(best, recipes, root=None, runtimes=None):
   errors = []
   classes = best.get("class", [])
   if not isinstance(classes, list) or not classes:
@@ -1448,11 +1491,19 @@ def validate_best(best, recipes):
     listed = []
     for kind, field in BEST_USES.items():
       values = names if field == "recipes" else entry.get(field, [])
+      if field == "voice" and isinstance(values, dict):
+        for language, voice_recipes in values.items():
+          at = f"{field}.{language}"
+          if not VOICE_LANGUAGE_RE.fullmatch(language) or not isinstance(voice_recipes, list) or not voice_recipes:
+            errors.append(f"{where}.{at}: must be a nonempty list for a language code")
+            continue
+          listed += [(at, kind, name, language) for name in voice_recipes]
+        continue
       if not isinstance(values, list):
         errors.append(f"{where}.{field}: must be a list")
         continue
-      listed += [(field, "text" if kind == "voice-brain" else kind, name) for name in values]
-    for field, kind, name in listed:
+      listed += [(field, "text" if kind == "voice-brain" else kind, name, "en") for name in values]
+    for field, kind, name, language in listed:
       recipe = recipes.get(name) if isinstance(name, str) else None
       if recipe is None:
         errors.append(f"{where}: unknown recipe '{name}'")
@@ -1460,16 +1511,26 @@ def validate_best(best, recipes):
       if recipe_kind(recipe) != kind:
         errors.append(f"{where}.{field}: '{name}' is of kind {recipe_kind(recipe)}, not {kind}")
         continue
+      speech_languages = recipe.get("voice_languages", ["en"])
+      if kind == "voice" and (not isinstance(speech_languages, list) or language not in speech_languages):
+        errors.append(f"{where}.{field}: '{name}' does not list {language} in voice_languages")
+        continue
       hidden = next((flag for flag in HIDDEN_FLAGS if recipe.get(flag)), None)
       if hidden:
         errors.append(f"{where}.{field}: '{name}' is {hidden}, so it can't be recommended")
         continue
-      qualified = any(
-        gpu_class(hw.get("gpu")) == gpu_class(entry.get("gpu"))
+      qualified = [
+        hw
         for hw in (recipe.get("hardware") if isinstance(recipe.get("hardware"), list) else []) if isinstance(hw, dict)
-      )
+        and gpu_class(hw.get("gpu")) == gpu_class(entry.get("gpu"))
+      ]
       if not qualified:
         errors.append(f"{where}: recipe '{name}' has no measured [[hardware]] entry for this GPU")
+      elif root is not None and kind == "voice" and language != "en":
+        runtime_id = recipe.get("runtime")
+        runtime = (runtimes or {}).get(runtime_id, {}) if isinstance(runtime_id, str) else {}
+        if not any(verified_speech_language(root, hw, name, recipe, language, runtime) for hw in qualified):
+          errors.append(f"{where}.{field}: '{name}' needs a passing spoken-language check for this image and GPU")
   return errors
 
 
@@ -1508,7 +1569,7 @@ class Catalog:
     valid = {rid: runtime for rid, runtime in self.runtimes.items() if rid not in invalid}
     for rid, recipe in self.recipes.items():
       errors += validate_recipe(rid, recipe, valid, self.root, invalid)
-    errors += validate_best(self.best, self.recipes)
+    errors += validate_best(self.best, self.recipes, self.root, self.runtimes)
     return errors
 
 
@@ -1666,7 +1727,17 @@ def roomy_variant(recipe, variant, profile, gpu):
   return variant
 
 
-def match_class(best, profile, gpu, field="recipes"):
+def class_recipes(entry, field, language="en"):
+  values = entry.get(field, [])
+  if field == "voice":
+    if isinstance(values, dict):
+      return values.get(language) or values.get(language.split("-")[0], [])
+    if language.split("-")[0] != "en":
+      return []
+  return values
+
+
+def match_class(best, profile, gpu, field="recipes", language="en"):
   """The class this machine takes its `field` list from: its own GPU class at its memory class
   (ram_class for unified GPUs, vram_class for discrete GPUs), or, where that lists none,
   the nearest smaller memory class of the same GPU that does. A bigger machine recommends what
@@ -1677,46 +1748,52 @@ def match_class(best, profile, gpu, field="recipes"):
   for entry in best.get("class", []):
     if gpu_class(entry["gpu"]) != gpu_class(gpu["family"]) or field not in entry:
       continue
+    if field == "voice" and entry[field] and not class_recipes(entry, field, language):
+      continue
     mem = entry_memory_class(entry)
     if mem and mem[0] == want_kind and mem[1] <= want_size:
       same.append((mem[1], entry))
   match = max(same, key=lambda pair: pair[0], default=(0, {}))[1]
-  return match if match.get(field) else None
+  return match if class_recipes(match, field, language) else None
 
 
-def resolve_best(catalog, profile, gpu=None, ctx=None, field="recipes"):
+def resolve_best(catalog, profile, gpu=None, ctx=None, field="recipes", language="en"):
   """The first fitting recipe of the class of `gpu`, or, with none named, of this machine's
   GPUs from the strongest down (a pair's class first, then discrete GPUs, then integrated ones),
   falling back to the CPU class when best.toml recommends one for `field`.
   `field` is the class's list to choose from: its text recipes, or another kind's list (BEST_FIELDS)."""
   if gpu is not None:
-    return _resolve_class(catalog, profile, gpu, ctx, field)
-  candidates = best_devices(catalog, profile, field)
+    return _resolve_class(catalog, profile, gpu, ctx, field, language)
+  candidates = best_devices(catalog, profile, field, language)
   if not candidates:
+    if field == "voice":
+      raise LocalError(f"No voice model is recommended for {language} on this machine yet")
     raise LocalError("No supported GPU found on this machine")
   failures = []
   for candidate in candidates:
     try:
-      return _resolve_class(catalog, profile, candidate, ctx, field)
+      return _resolve_class(catalog, profile, candidate, ctx, field, language)
     except LocalError as error:
       failures.append((candidate, error))
   # The most telling failure: the first candidate that has a recommendation for this field (else any).
-  classed = [error for candidate, error in failures if match_class(catalog.best, profile, candidate, field)]
+  classed = [error for candidate, error in failures if match_class(catalog.best, profile, candidate, field, language)]
   if not classed:
     classed = [error for candidate, error in failures if match_class(catalog.best, profile, candidate)]
   raise classed[0] if classed else failures[0][1]
 
 
-def best_devices(catalog, profile, field):
+def best_devices(catalog, profile, field, language="en"):
   devices = sorted(profile["gpus"], key=gpu_rank, reverse=True)
   cpu = cpu_device(profile)
-  if match_class(catalog.best, profile, cpu, field) is not None:
+  if match_class(catalog.best, profile, cpu, field, language) is not None:
     devices.append(cpu)
   return devices
 
 
-def _resolve_class(catalog, profile, gpu, ctx=None, field="recipes"):
-  entry = match_class(catalog.best, profile, gpu, field)
+def _resolve_class(catalog, profile, gpu, ctx=None, field="recipes", language="en"):
+  entry = match_class(catalog.best, profile, gpu, field, language)
+  if entry is None and field == "voice":
+    raise LocalError(f"No voice model is recommended for {language} on {gpu['family']} yet")
   if entry is None and match_class(catalog.best, profile, gpu) is not None:
     kind = next((name for name, listed in BEST_USES.items() if listed == field), field)
     raise LocalError(f"No {kind} model is recommended for this machine yet ({gpu['family']}, {gpu_memory_label(profile, gpu)})")
@@ -1727,7 +1804,7 @@ def _resolve_class(catalog, profile, gpu, ctx=None, field="recipes"):
       + (f"Recipes measured on the same GPU family: {', '.join(near)}" if near else "No recipes are measured on this GPU family yet.")
     )
   skipped = []
-  for rid, variant, reason in class_variants(catalog, profile, gpu, entry, ctx, field):
+  for rid, variant, reason in class_variants(catalog, profile, gpu, entry, ctx, field, language):
     if variant:
       return rid, variant, skipped, gpu
     skipped.append((rid, reason))
@@ -1735,8 +1812,8 @@ def _resolve_class(catalog, profile, gpu, ctx=None, field="recipes"):
   raise LocalError(f"No recommended recipe fits this machine: {details}")
 
 
-def class_variants(catalog, profile, gpu, entry, ctx, field):
-  for rid in entry.get(field, []):
+def class_variants(catalog, profile, gpu, entry, ctx, field, language="en"):
+  for rid in class_recipes(entry, field, language):
     if rid not in catalog.recipes:
       continue
     try:
@@ -1791,7 +1868,7 @@ def recipe_listing(catalog, profile, running=(), experimental=False, retired=Fal
     kind = recipe_kind(recipe)
     field = BEST_FIELDS.get(kind, "recipes")
     cls = match_class(catalog.best, profile, own, field) if own else None
-    cls_list = cls.get(field, []) if cls else []
+    cls_list = class_recipes(cls, field) if cls else []
     cls_rank = len(cls_list) - cls_list.index(rid) if rid in cls_list else 0
     specific_gpu = own is not None and not runtime_is_cpu(runtime) and gpu_class(own["family"]) in runtime.get("gpus", [])
     ranks[rid] = (
@@ -1808,6 +1885,7 @@ def recipe_listing(catalog, profile, running=(), experimental=False, retired=Fal
     rows.append({
       "id": rid,
       "kind": kind,
+      **({"voice_languages": recipe.get("voice_languages", ["en"])} if kind == "voice" else {}),
       "edit": bool(recipe.get("edit")),
       **({"vocals": bool(recipe.get("vocals", True))} if kind == "music" else {}),
       "name": recipe.get("name", rid),
@@ -4680,11 +4758,15 @@ def cmd_use(argv):
   parser.add_argument("kind", nargs="?", choices=BEST_USES, help="with best: which recommendation to use")
   parser.add_argument("--ctx", type=int)
   parser.add_argument("--gpu")
+  parser.add_argument("--language", help="speech language with use best voice (default: en)")
   parser.add_argument("--seed", help="reuse matching files from this directory before downloading")
   parser.add_argument("--detach", action="store_true", help="set it up in the background; the local models panel shows its progress")
   parser.add_argument("--for-voice", action="store_true", help="reuse an existing setup and keep the agents' default text model selected")
   parser.add_argument("--voice-requested-ms", type=int, help=argparse.SUPPRESS)
   args = parser.parse_args(argv)
+  if args.language is not None and (
+      args.target != "best" or args.kind != "voice" or not VOICE_LANGUAGE_RE.fullmatch(args.language)):
+    parser.error("--language takes a language code and goes with use best voice")
   now_ms = time.time_ns() // 1_000_000
   args.voice_requested_ms = min(args.voice_requested_ms or now_ms, now_ms)
   if args.kind == "voice-brain":
@@ -4705,7 +4787,8 @@ def cmd_use(argv):
     raise LocalError(f"A kind goes with best: omarchy models use best {args.kind}")
   if args.target == "best":
     best_ctx = args.ctx if args.kind in ("text", "voice-brain") else None
-    rid, variant, skipped, gpu = resolve_best(catalog, profile, gpu, best_ctx, field=BEST_USES[args.kind])
+    rid, variant, skipped, gpu = resolve_best(
+      catalog, profile, gpu, best_ctx, field=BEST_USES[args.kind], language=args.language or "en")
     for skipped_id, reason in skipped:
       say(f"Skipping {skipped_id}: {reason}")
     say(f"Best {args.kind} model for this machine ({gpu['family']}, {gpu_memory_label(profile, gpu)}): {rid}")
@@ -5121,6 +5204,7 @@ def model_record(rid, manifest, profile):
     "recipe": rid,
     # text, image, video or music: rows without it are text models.
     "kind": recipe_kind(recipe),
+    **({"voice_languages": recipe.get("voice_languages", ["en"])} if recipe_kind(recipe) == "voice" else {}),
     "memory_kind": memory_kind,
     # An image model that edits by instruction.
     "edit": bool(recipe.get("edit")),
@@ -6433,6 +6517,7 @@ def shared_listing(record, catalog, profile, dns):
       # text or image, and whether an image model edits by instruction: an
       # image model is for Fantasi, never for an agent.
       "kind": model.get("kind", "text"),
+      **({"voice_languages": model["voice_languages"]} if "voice_languages" in model else {}),
       "edit": bool(model.get("edit")),
       **({"vocals": bool(model["vocals"])} if "vocals" in model else {}),
       # A video model's longest clip on the host.
@@ -7108,11 +7193,15 @@ def clean_listing(listing, dns):
     ctx = _number(model.get("ctx"))
     tokens = _number(model.get("max_tokens"))
     efforts = list(dict.fromkeys(value for value in model.get("reasoning_efforts") if value in REASONING_EFFORTS)) if isinstance(model.get("reasoning_efforts"), list) else []
+    languages = model.get("voice_languages")
+    languages = list(dict.fromkeys(code for code in languages[:64]
+                                   if isinstance(code, str) and VOICE_LANGUAGE_RE.fullmatch(code))) if isinstance(languages, list) else []
     models.append({
       "recipe": model["recipe"],
       "name": _clean(model.get("name") or model["recipe"]),
       "vendor": model.get("vendor") if ID_RE.match(str(model.get("vendor", ""))) else "",
       "kind": model.get("kind") if model.get("kind") in KINDS else "text",
+      **({"voice_languages": languages} if model.get("kind") == "voice" and languages else {}),
       "edit": model.get("edit") is True,
       **({"vocals": model["vocals"] is not False} if model.get("kind") == "music" and "vocals" in model else {}),
       **({"max_seconds": int(model["max_seconds"])} if isinstance(model.get("max_seconds"), int) and not isinstance(model.get("max_seconds"), bool) and 0 <= model["max_seconds"] <= 600 else {}),
