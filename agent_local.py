@@ -2024,22 +2024,64 @@ def partial_path(record):
   return os.path.join(data_dir(), "staging", os.path.basename(blob_path(record)) + ".part")
 
 
-def partial_info(part):
+def partial_info(part, fd=None):
   try:
-    info = os.lstat(part)
+    info = os.fstat(fd) if fd is not None else os.lstat(part)
   except FileNotFoundError:
     return None
-  if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-    raise LocalError(f"Can't resume download: {part} isn't a regular staging file with one link. Remove it and retry.")
+  if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+      or info.st_uid != os.geteuid() or info.st_mode & 0o022):
+    raise LocalError(f"Can't resume download: {part} must be a regular staging file with one link, owned and writable only by you. Remove it and retry.")
   return info
 
 
-def partial_disk_bytes(record):
-  info = partial_info(partial_path(record))
-  if info is None or info.st_size > record["size"]:
-    return 0
-  # Credit only blocks the partial already occupies, in case it is sparse or compressed.
-  return min(info.st_size, info.st_blocks * 512)
+def open_partial(part, create=False):
+  flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+  try:
+    fd = os.open(part, flags | (os.O_CREAT if create else 0), 0o600)
+  except OSError as error:
+    raise LocalError(f"Can't open staging file {part}: {error.strerror}") from error
+  return os.fdopen(fd, "r+b")
+
+
+class DownloadSpace:
+  """Reserve a download's remaining bytes and charge a restart for lost staging space."""
+
+  def __init__(self, records):
+    self.lock = threading.Lock()
+    self.remaining = 0
+    self.restart_cost = {}
+    for record in records:
+      size = record["size"]
+      part = partial_path(record)
+      info = partial_info(part)
+      if info is not None and info.st_size > size:
+        with open_partial(part) as handle:
+          info = partial_info(part, handle.fileno())
+          if info.st_size > size:
+            handle.truncate(0)
+            info = None
+      saved = info.st_size if info is not None else 0
+      self.remaining += size - saved
+      self.restart_cost[part] = max(0, saved - info.st_blocks * 512) if saved else 0
+    self.free = shutil.disk_usage(data_dir()).free
+    if self.remaining:
+      self.check(self.remaining)
+
+  def check(self, remaining):
+    required = remaining + 2 * 2**30
+    if required > self.free:
+      raise LocalError(f"Need {required:,} bytes free for downloads ({remaining:,} bytes remaining plus 2 GiB reserve), "
+                       f"{self.free:,} bytes available in {data_dir()}")
+
+  def restart(self, part):
+    with self.lock:
+      # The initial estimate already covers bytes fetched during this setup.
+      # Replacing an old prefix costs extra only for its unallocated bytes.
+      remaining = self.remaining + self.restart_cost[part]
+      self.check(remaining)
+      self.remaining = remaining
+      self.restart_cost[part] = 0
 
 
 def _hasher(record):
@@ -2051,12 +2093,17 @@ def _hasher(record):
 
 
 def verify_file(path, record):
-  if os.path.getsize(path) != record["size"]:
+  with open(path, "rb") as handle:
+    return verify_open_file(handle, record)
+
+
+def verify_open_file(handle, record):
+  if os.fstat(handle.fileno()).st_size != record["size"]:
     return False
   digest, expected = _hasher(record)
-  with open(path, "rb") as handle:
-    while chunk := handle.read(16 * 2**20):
-      digest.update(chunk)
+  handle.seek(0)
+  while chunk := handle.read(16 * 2**20):
+    digest.update(chunk)
   return digest.hexdigest() == expected
 
 
@@ -2164,44 +2211,64 @@ def _valid_content_range(header_val, offset, total_size):
   return start == offset and end == total_size - 1 and size == total_size
 
 
-def _promote_part(part, record):
+def _promote_part(part, handle, record):
   target = blob_path(record)
-  ensure_dir(os.path.dirname(target))
-  os.chmod(part, 0o644)
-  os.replace(part, target)
+  fd = handle.fileno()
+  info = partial_info(part, fd)
+  if not (named := partial_info(part)) or not os.path.samestat(info, named):
+    raise LocalError(f"Can't resume download: staging file {part} changed. Retry the setup.")
+  directory = os.open(ensure_dir(os.path.dirname(target)), os.O_RDONLY | os.O_DIRECTORY)
+  try:
+    os.fchmod(fd, 0o644)
+    # With a directory fd, linkat follows the proc fd link to the inode just hashed.
+    try:
+      os.link(f"/proc/self/fd/{fd}", os.path.basename(target), dst_dir_fd=directory, follow_symlinks=True)
+    except FileExistsError as error:
+      raise LocalError(f"A blob appeared while downloading {record['path']}. Retry the setup.") from error
+  finally:
+    os.close(directory)
+  with contextlib.suppress(FileNotFoundError):
+    if os.path.samestat(info, os.lstat(part)):
+      os.unlink(part)
 
 
-def download(record, progress, cancel=None):
+def download(record, progress, cancel=None, space=None):
   if cancel and cancel.is_set():
     raise _Cancelled()
-  urls = weight_urls(record)
   part = partial_path(record)
   ensure_dir(os.path.dirname(part))
+  with open_partial(part, create=True) as handle:
+    return _download_part(record, progress, cancel, part, handle, space)
+
+
+def _download_part(record, progress, cancel, part, handle, space):
   counted = 0
+  part_size = partial_info(part, handle.fileno()).st_size
 
   def reset_part():
     nonlocal counted
-    if os.path.exists(part):
-      os.unlink(part)
+    if space:
+      space.restart(part)
+    handle.seek(0)
+    handle.truncate()
+    handle.flush()
     if counted:
       progress.resumed(-counted)
       counted = 0
 
-  info = partial_info(part)
-  if info is not None:
-    part_size = info.st_size
-    if part_size > record["size"]:
-      os.unlink(part)
-    elif part_size == record["size"]:
-      if verify_file(part, record):
-        progress.resumed(part_size)
-        _promote_part(part, record)
-        return
-      os.unlink(part)
-    elif part_size > 0:
+  if part_size > record["size"]:
+    reset_part()
+  elif part_size == record["size"]:
+    if verify_open_file(handle, record):
       progress.resumed(part_size)
-      counted = part_size
+      _promote_part(part, handle, record)
+      return
+    reset_part()
+  elif part_size > 0:
+    progress.resumed(part_size)
+    counted = part_size
 
+  urls = weight_urls(record)
   last_error = None
   for url_idx, url in enumerate(urls):
     is_last = url_idx + 1 == len(urls)
@@ -2210,7 +2277,7 @@ def download(record, progress, cancel=None):
     for attempt in range(max_attempts):
       if cancel and cancel.is_set():
         raise _Cancelled()
-      offset = os.path.getsize(part) if os.path.exists(part) else 0
+      offset = os.fstat(handle.fileno()).st_size
       if offset > record["size"]:
         reset_part()
         offset = 0
@@ -2225,27 +2292,26 @@ def download(record, progress, cancel=None):
               if not _valid_content_range(response.headers.get("Content-Range"), offset, record["size"]):
                 reset_part()
                 raise OSError(f"Invalid Content-Range {response.headers.get('Content-Range')!r} for offset {offset}")
-              mode = "ab"
             elif response.status == 200:
-              if counted:
-                progress.resumed(-counted)
-                counted = 0
-              mode = "wb"
+              reset_part()
+              offset = 0
             else:
               reset_part()
               raise OSError(f"Unexpected HTTP {response.status} for Range resume")
           else:
             if response.status != 200:
               raise OSError(f"Unexpected HTTP {response.status} for full download")
-            mode = "wb"
-          with open(part, mode) as handle:
+          handle.seek(offset)
+          try:
             while chunk := response.read(2 * 2**20):
               if cancel and cancel.is_set():
                 raise _Cancelled()
               handle.write(chunk)
               progress.add(len(chunk))
               counted += len(chunk)
-        got = os.path.getsize(part) if os.path.exists(part) else 0
+          finally:
+            handle.flush()
+        got = os.fstat(handle.fileno()).st_size
         if got < record["size"]:
           raise OSError(f"Short read ({got} of {record['size']} bytes)")
         if got > record["size"]:
@@ -2261,7 +2327,7 @@ def download(record, progress, cancel=None):
         last_error = error
         code = error.code
         error.close()
-        if code == 416 and os.path.exists(part):
+        if code == 416 and offset:
           reset_part()
           continue
         if not is_last and code in (403, 404, 410):
@@ -2283,9 +2349,9 @@ def download(record, progress, cancel=None):
 
     if cancel and cancel.is_set():
       raise _Cancelled()
-    if source_ok and os.path.exists(part):
-      if verify_file(part, record):
-        _promote_part(part, record)
+    if source_ok:
+      if verify_open_file(handle, record):
+        _promote_part(part, handle, record)
         return
       reset_part()
       last_error = LocalError(f"{record['repo']}/{record['path']} doesn't match its published hash; discarded")
@@ -2414,14 +2480,9 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
   if missing and load_installing(rid) is not None:
     update_installing(rid, partials=[os.path.basename(partial_path(record)) for record in missing])
   need = sum(record["size"] for record in missing)
-  if need:
+  if missing:
     ensure_dir(data_dir())
-    free = shutil.disk_usage(data_dir()).free
-    remaining = need - sum(partial_disk_bytes(record) for record in missing)
-    required = remaining + 2 * 2**30
-    if required > free:
-      raise LocalError(f"Need {gib(required):.1f} GiB free for downloads ({gib(remaining):.1f} GiB remaining plus 2 GiB reserve), "
-                       f"{gib(free):.1f} GiB available in {data_dir()}")
+    space = DownloadSpace(missing)
     say(f"Downloading {len(missing)} file(s), {gib(need):.1f} GiB, from Hugging Face")
     progress = progress or Progress()
     progress.grow(need)
@@ -2441,7 +2502,7 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
     first_error = None
     cancelled_externally = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-      futures = [pool.submit(download, record, progress, worker_cancel) for record in missing]
+      futures = [pool.submit(download, record, progress, worker_cancel, space) for record in missing]
       for future in concurrent.futures.as_completed(futures):
         try:
           future.result()

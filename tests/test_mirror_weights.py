@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -40,6 +41,7 @@ class TestMirrorWeights(unittest.TestCase):
       "XDG_DATA_HOME": os.path.join(self.tmp.name, ".local", "share"),
     })
     self.env_patch.start()
+    self.enterContext(patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=8 * 2**30)))
 
   def tearDown(self):
     self.env_patch.stop()
@@ -348,7 +350,7 @@ model = "m.gguf"
         f"http://127.0.0.1:{srv.server_port}/mirror/{sha}",
         f"http://127.0.0.1:{srv.server_port}/origin/m.gguf",
       ]
-      # Pre-seed a stale corrupt full-size .part: must be unlinked before hitting mirror 0
+      # Pre-seed a corrupt full-size .part so the mirror must start at byte zero.
       staging = a.ensure_dir(os.path.join(a.data_dir(), "staging"))
       part = os.path.join(staging, os.path.basename(a.blob_path(record)) + ".part")
       pathlib.Path(part).write_bytes(b"Z" * len(payload))
