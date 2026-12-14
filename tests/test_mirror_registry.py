@@ -174,7 +174,7 @@ class TestMirrorRegistry(unittest.TestCase):
          patch.object(a, "record_error", side_effect=lambda r, msg: recorded.append((r, msg))), \
          patch.object(a, "write_status", side_effect=lambda c, p, ov=None: status_calls.append(ov)):
       with self.assertRaises(a.LocalError):
-        a._start(SimpleNamespace(recipe=rid, make_room=False), {"recipes": {}, "runtimes": {}}, {})
+        a._start(SimpleNamespace(recipe=rid, make_room=False), SimpleNamespace(recipes={}, runtimes={}), {})
     self.assertEqual(recorded, [(rid, "Image pull failed")])
     self.assertEqual(status_calls, [{rid: "activating"}, None])
 

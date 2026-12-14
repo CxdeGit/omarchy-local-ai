@@ -2,6 +2,7 @@ recipe = "qwen4-35b-a3b-llamacpp-cuda-x86"
 measured_at = "2026-12-13"
 image = "ghcr.io/omacom/omarchy-local-ai/llamacpp-cuda-x86@sha256:ce7af30306e78613a5c90aa409737e7bc3c94b0b0442af05b2954236ae8a47c7"
 ctx = 98304
+variant_args = ["--ubatch-size", "1024"]
 load_seconds = 9.0
 fileset = "76878da2ac8c7e26"
 method = "tools/bench on the --ubatch-size 1024 variant: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed"

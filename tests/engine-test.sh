@@ -569,6 +569,61 @@ dgpu_cat = SimpleNamespace(
 dgpu_rows = a.recipe_listing(dgpu_cat, dgpu_profile)
 check("recipe_listing reports peak_gpu_gib and memory_kind=vram on a discrete GPU",
       len(dgpu_rows) == 1 and dgpu_rows[0]["memory_gib"] == 8 and dgpu_rows[0]["memory_kind"] == "vram", str(dgpu_rows))
+
+qwen_catalog = a.load_catalog()
+qwen_id = "qwen4-35b-a3b-llamacpp-cuda-x86"
+qwen_recipe = qwen_catalog.recipes[qwen_id]
+qwen_gpu = dict(nv_cards[1], family="nvidia-rtx5090-laptop", compute_cap="12.0")
+qwen_runtime = qwen_catalog.runtimes[qwen_recipe["runtime"]]
+qwen_profile = dict(dgpu_profile, gpus=[qwen_gpu])
+qwen_fast, qwen_fallback, qwen_shorter = qwen_recipe["variant"]
+qwen_installed_recipe = {key: value for key, value in qwen_recipe.items() if key != "adapt_to_vram"}
+qwen_manifest = {"schema": 1, "recipe_id": qwen_id, "recipe": qwen_installed_recipe, "runtime": qwen_runtime,
+                 "runtime_id": qwen_recipe["runtime"], "image": qwen_runtime["image"], "variant": qwen_fast,
+                 "files": [], "roles": {"model": "model.gguf"}, "fileset": "a" * 16, "gpu": qwen_gpu["family"]}
+
+def qwen_row(vram):
+  gpu_at_size = dict(qwen_gpu, memory_gib=vram, max_memory_gib=vram)
+  return next(row for row in a.recipe_listing(qwen_catalog, dict(qwen_profile, gpus=[gpu_at_size])) if row["id"] == qwen_id)
+
+check("the fast Qwen4 measurement describes only the benchmarked context and batch",
+      qwen_row(24)["prefill_tok_s"] == 4313.8
+      and (qwen_row(23.1)["context"], qwen_row(23.1)["prefill_tok_s"]) == (qwen_fallback["ctx"], None)
+      and (qwen_row(22.5)["context"], qwen_row(22.5)["prefill_tok_s"]) == (qwen_shorter["ctx"], None))
+with tempfile.TemporaryDirectory() as status_home, patch.object(a, "home", return_value=status_home), \
+     patch.object(a, "free_memory", return_value=(100, 23.1)), patch.object(a, "unit_props", return_value={}):
+  check("a stopped Qwen4 model installed before the policy change can play at 98K when only the smaller batch fits",
+        a.model_record(qwen_id, qwen_manifest, qwen_profile, qwen_catalog)["fits"])
+with patch.object(a, "free_memory", return_value=(100, 22.5)):
+  check("Play does not silently reduce an installed Qwen4 model's context",
+        a.start_fit(qwen_manifest, qwen_profile, qwen_catalog)[0] is False)
+
+with tempfile.TemporaryDirectory() as model_home, patch.object(a, "home", return_value=model_home), \
+     patch.object(a, "unit_active", return_value=False), patch.object(a, "write_status"), \
+     patch.object(a, "repair_unit_hooks"), patch.object(a, "ensure_image"), patch.object(a, "evict_idle_weights"), \
+     patch.object(a, "reclaim_page_cache"), patch.object(a, "warm_up"), patch.object(a, "ensure_key"), \
+     patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0, stdout="")) as qwen_systemctl, \
+     patch.object(a, "free_memory", return_value=(100, 23.1)) as qwen_memory:
+  unit = Path(a.quadlet_path(qwen_id))
+  a.save_model(qwen_manifest, started=False)
+  fast_unit = a.render_container(qwen_id, qwen_recipe, qwen_runtime, qwen_fast, qwen_manifest["roles"], qwen_gpu, qwen_manifest["fileset"])
+  a.write_unit_files(qwen_id, fast_unit)
+  qwen_systemctl.side_effect = lambda command, *args, **kwargs: SimpleNamespace(
+    returncode=int(command == "start"), stdout="", stderr="unit start failed")
+  with patch.object(a, "journal_tail", return_value=""):
+    raises("a failed fallback start is reported", lambda: a._start(SimpleNamespace(recipe=qwen_id), qwen_catalog, qwen_profile),
+           "unit start failed")
+  check("a failed fallback start keeps the saved variant and Quadlet aligned",
+        a.load_model(qwen_id)["variant"] == qwen_fast and unit.read_text() == fast_unit)
+  qwen_systemctl.side_effect = None
+  a._start(SimpleNamespace(recipe=qwen_id), qwen_catalog, qwen_profile)
+  check("start saves and runs the 98K fallback when 23.3 GiB is unavailable",
+        a.load_model(qwen_id)["variant"] == qwen_fallback and "--ubatch-size" not in unit.read_text())
+  qwen_memory.return_value = (100, 23.5)
+  a._start(SimpleNamespace(recipe=qwen_id), qwen_catalog, qwen_profile)
+  check("the next start returns to the fast batch when it fits",
+        a.load_model(qwen_id)["variant"] == qwen_fast and "--ubatch-size" in unit.read_text())
+
 with patch.object(a, "_nvidia_smi", return_value=["16384"]), patch.object(a, "meminfo", return_value={"MemTotal": 128 * 2**30, "MemAvailable": 100 * 2**30}):
   dgpu_status = a.status_record(dgpu_cat, dgpu_profile)
 check("status_record reports vram_total_gib, vram_free_gib and vram_device on a discrete NVIDIA GPU",
@@ -1768,7 +1823,7 @@ check("a full status rewrite keeps the setup's row", listed["models"]["fresh"]["
 # Set up before their recipes named a maker, both models' manifests carry none.
 marked = SimpleNamespace(version="test", best={"class": []}, recipes={"flux": {"vendor": "bfl"}, "plain": {}})
 with patch.object(a, "known_models", return_value=["flux", "plain"]), patch.object(a, "installing_models", return_value=[]), \
-     patch.object(a, "load_model", return_value={}), patch.object(a, "model_record", side_effect=lambda rid, manifest, profile: {"vendor": ""}):
+     patch.object(a, "load_model", return_value={}), patch.object(a, "model_record", side_effect=lambda *args: {"vendor": ""}):
   vendors = {rid: row["vendor"] for rid, row in a.status_record(marked, profile)["models"].items()}
 check("a model set up before its recipe named a maker shows the catalog's mark", vendors == {"flux": "bfl", "plain": ""}, json.dumps(vendors))
 with patch.object(a, "known_models", return_value=["current"]), patch.object(a, "unit_props", return_value={}), patch.object(a, "free_memory", return_value=(64, 48)):

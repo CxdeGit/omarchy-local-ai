@@ -1223,6 +1223,8 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
       errors.append(f"{where}.{flag}: true or false")
   if all(recipe.get(flag) is True for flag in HIDDEN_FLAGS):
     errors.append(f"{where}: experimental or retired, not both")
+  if "adapt_to_vram" in recipe and (kind != "text" or not isinstance(recipe["adapt_to_vram"], bool)):
+    errors.append(f"{where}.adapt_to_vram: true or false, for text models only")
   # What a setup downloads, for a first-run screen to say before it starts.
   if "download_gib" in recipe and (not isinstance(recipe["download_gib"], (int, float)) or isinstance(recipe["download_gib"], bool)
                                    or not math.isfinite(recipe["download_gib"]) or recipe["download_gib"] <= 0):
@@ -1739,7 +1741,7 @@ def recipe_listing(catalog, profile, running=(), experimental=False, retired=Fal
     else:
       own, variant, reason = None, None, gpu_error
     review = load_review(catalog, runtime) if runtime.get("tier") == "third-party" else {}
-    measured = load_measurement(catalog, recipe, profile, own) if variant else {}
+    measured = load_measurement(catalog, recipe, profile, own, variant) if variant else {}
     kind = recipe_kind(recipe)
     field = BEST_FIELDS.get(kind, "recipes")
     cls = match_class(catalog.best, profile, own, field) if own else None
@@ -1816,7 +1818,7 @@ def recipe_installed(rid):
   return os.path.isfile(model_manifest_path(rid))
 
 
-def load_measurement(catalog, recipe, profile, gpu):
+def load_measurement(catalog, recipe, profile, gpu, variant=None):
   """The bench numbers the catalog recorded for this recipe on this chip: its own
   family's where it has them, else those of a family sharing the class (a GB10's for an N1x)."""
   matches = [hw for hw in recipe.get("hardware", [])
@@ -1825,7 +1827,12 @@ def load_measurement(catalog, recipe, profile, gpu):
   for hw in sorted(matches, key=lambda hw: hw.get("gpu") != gpu["family"])[:1]:
     try:
       with open(os.path.join(catalog.root, hw["measured"]), "rb") as handle:
-        return tomllib.load(handle)
+        measurement = tomllib.load(handle)
+      if "variant_args" in measurement and (
+          variant is None or variant.get("ctx") != measurement.get("ctx")
+          or variant.get("args", []) != measurement["variant_args"]):
+        return {}
+      return measurement
     except (OSError, KeyError, tomllib.TOMLDecodeError):
       return {}
   return {}
@@ -4576,7 +4583,7 @@ def cmd_use(argv):
     say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of the GPU's memory, more than what else uses the card leaves: "
         f"setting up the one sized for {roomy['peak_gpu_gib']:g} GiB")
     variant = roomy
-  measured_load = load_measurement(catalog, catalog.recipes[rid], profile, gpu).get("load_seconds")
+  measured_load = load_measurement(catalog, catalog.recipes[rid], profile, gpu, variant).get("load_seconds")
   # Before a detached setup leaves this process, so polkit can still ask in the user's session.
   raise_gpu_memory(variant, gpu, args.detach)
   if args.detach:
@@ -4835,20 +4842,39 @@ def _unix_ms(value):
   return int(value) * 1000 if value.isdigit() else None
 
 
-def start_fit(manifest, profile):
+def adapts_to_vram(manifest, catalog):
+  installed = manifest.get("recipe", {})
+  recipe = catalog.recipes.get(manifest.get("recipe_id"), installed) if catalog is not None else installed
+  return recipe.get("adapt_to_vram") is True
+
+
+def start_fit(manifest, profile, catalog=None):
   """Whether a stopped model fits in the memory free right now: (fits, reason).
   Rewritten with every start and stop, the moments free memory changes."""
-  variant = manifest["variant"]
   try:
     gpu = choose_gpu(profile, manifest.get("gpu"))
   except LocalError as error:
     return False, error.short
+  available, gpu_free = free_memory(gpu)
+  variant = manifest["variant"]
+  if adapts_to_vram(manifest, catalog) and discrete_gpu(gpu):
+    variant = start_variant(manifest, profile, gpu, available, gpu_free)
   if variant["peak_gpu_gib"] > 0 and variant["peak_gpu_gib"] > gpu["memory_gib"]:
     return False, gpu_short_error(variant, gpu).short
-  available, gpu_free = free_memory(gpu)
   if _has_headroom(variant, available, gpu_free, _uma_vram_free_gib(gpu)):
     return True, ""
   return False, "Not enough memory"
+
+
+def start_variant(manifest, profile, gpu, available, gpu_free):
+  """Select a same-context variant from the installed recipe, using its pinned settings."""
+  installed = manifest["variant"]
+  recipe = manifest.get("recipe", {})
+  for variant in ordered_variants(recipe, gpu):
+    if (variant.get("ctx") == installed.get("ctx") and fits(variant, profile, gpu)[0]
+        and _has_headroom(variant, available, min(gpu_free, gpu["memory_gib"]))):
+      return variant
+  return installed
 
 
 def clip_seconds(video, peak_gpu_gib, room_gib):
@@ -4910,7 +4936,7 @@ def add_clip_lengths(record, catalog, profile, pending=None):
     model["max_seconds"] = clip_seconds(recipe["video"], manifest["variant"]["peak_gpu_gib"], room)
 
 
-def model_record(rid, manifest, profile):
+def model_record(rid, manifest, profile, catalog=None):
   props = unit_props(rid, "ActiveState", "SubState", "Result", "InactiveExitTimestamp", "ActiveExitTimestamp", "StateChangeTimestamp")
   unit = props.get("ActiveState", "inactive") or "inactive"
   # A removal in progress outranks the unit's own state, which passes
@@ -4930,7 +4956,7 @@ def model_record(rid, manifest, profile):
       "ram_used_gib": memory_used_gib(manifest),
       **({"gpu_used_gib": gpu_used} if gpu_used is not None else {}),
     }
-  fits, fit_reason = (True, "") if unit in ("active", "activating", "deactivating", "removing") else start_fit(manifest, profile)
+  fits, fit_reason = (True, "") if unit in ("active", "activating", "deactivating", "removing") else start_fit(manifest, profile, catalog)
   error = _read(error_path(rid))
   # A memory refusal isn't a failure to show: play is greyed out with its
   # reason before a start is even tried.
@@ -5155,7 +5181,7 @@ def updating(rid):
 
 
 def status_record(catalog, profile):
-  models = {rid: model_record(rid, load_model(rid), profile) for rid in known_models()}
+  models = {rid: model_record(rid, load_model(rid), profile, catalog) for rid in known_models()}
   # A model runs as the recipe it was set up from, but its maker's mark
   # follows the catalog, so a recipe that gains a vendor marks the models
   # already set up from it.
@@ -5224,7 +5250,7 @@ def write_status(catalog, profile, transitions=None, pending=None, publish=True)
     now = int(time.time() * 1000)
     for rid, manifest in (pending or {}).items():
       previous = load_model(rid) or {}
-      record["models"][rid] = model_record(rid, {**manifest, "observed": previous.get("observed")}, profile)
+      record["models"][rid] = model_record(rid, {**manifest, "observed": previous.get("observed")}, profile, catalog)
       # The setup being started is the catalog's, and an update stays one while it loads.
       record["models"][rid].update(update_fields(rid, manifest, catalog, profile))
     for rid, unit in (transitions or {}).items():
@@ -5650,7 +5676,19 @@ def _start(args, catalog, profile):
   started = time.time()
   write_status(catalog, profile, {rid: "activating"})
   evict_idle_weights(keep=[rid])
+  recipe = manifest.get("recipe", {})
+  adaptive = adapts_to_vram(manifest, catalog) and discrete_gpu(gpu)
   try:
+    if adaptive:
+      variant = start_variant(manifest, profile, gpu, *free_memory(gpu))
+      if getattr(args, "make_room", False):
+        variant = roomy_variant(recipe, variant, profile, gpu)
+      if variant != manifest["variant"]:
+        manifest["variant"] = variant
+        if variant == pick_variant(recipe, profile, gpu, variant.get("ctx"))[0]:
+          manifest.pop("variant_for_room", None)
+        else:
+          manifest["variant_for_room"] = True
     if getattr(args, "make_room", False) and make_room(manifest["variant"], gpu, profile, keep=rid):
       write_status(catalog, profile, {rid: "activating"})
     before_ram, before_gpu = check_headroom(manifest["variant"], gpu)
@@ -5664,8 +5702,37 @@ def _start(args, catalog, profile):
     write_status(catalog, profile)
     say(f"{rid} was stopped before it finished loading")
     return 1
+  previous_unit = None
+  if adaptive:
+    with contextlib.suppress(FileNotFoundError):
+      with open(quadlet_path(rid)) as handle:
+        previous_unit = handle.read()
+    container = render_container(rid, recipe, manifest["runtime"], manifest["variant"], manifest["roles"], gpu, manifest["fileset"])
+    if container != previous_unit:
+      try:
+        write_unit_files(rid, container)
+        write_status(catalog, profile, {rid: "activating"}, pending={rid: manifest})
+        result = _start_unit_from_manifest(manifest, catalog, profile, gpu, started, before_ram, before_gpu)
+      except BaseException:
+        if (load_model(rid) or {}).get("variant") != manifest["variant"]:
+          if unit_active(rid):
+            stop_unit(rid)
+          write_unit_files(rid, previous_unit)
+        raise
+      if result:
+        write_unit_files(rid, previous_unit)
+      return result
+  return _start_unit_from_manifest(manifest, catalog, profile, gpu, started, before_ram, before_gpu)
+
+
+def _start_unit_from_manifest(manifest, catalog, profile, gpu, started, before_ram, before_gpu):
+  rid = manifest["recipe_id"]
   before_peer = peer_free_gib(manifest)
   systemctl("reset-failed", unit_name(rid))
+  if stop_requested(rid, started * 1000):
+    write_status(catalog, profile)
+    say(f"{rid} was stopped before it finished loading")
+    return 1
   result = systemctl("start", unit_name(rid))
   remember_last(manifest)
   if result.returncode != 0 and stop_requested(rid, started * 1000):
@@ -6228,7 +6295,7 @@ def shared_listing(record, catalog, profile, dns):
       gpu = recipe_gpu(profile, recipe, manifest.get("gpu"), runtime) if recipe else None
     except LocalError:
       gpu = None
-    measured = load_measurement(catalog, recipe, profile, gpu).get("long", {}) if gpu and recipe else {}
+    measured = load_measurement(catalog, recipe, profile, gpu, manifest.get("variant")).get("long", {}) if gpu and recipe else {}
     models.append({
       "recipe": rid,
       "name": model["name"],

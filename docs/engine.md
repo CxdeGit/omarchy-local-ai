@@ -70,6 +70,7 @@ runtime input of the same name. Variants require positive memory peaks, and a po
 except in image recipes, where `ctx` may be left out.
 A variant may add `args` after the recipe's server arguments, for settings sized to its memory such as streams
 and caches; they follow the same rules and may not repeat a flag the server arguments already set.
+For text recipes with `adapt_to_vram = true`, the engine can switch between variants saved at setup for the same context when started on a discrete GPU. The benchmark records their `variant_args` so the catalog can display speeds for the matching context and variant arguments.
 
 Runtime inputs map exactly one argument or environment variable per supported
 standard input (`model`, `draft`, `text_encoder`, `vae`, `ctx`, `alias`, `key`, `temperature`, `top_p`, `top_k`); the model may instead be `{ positional = true }`, placed right after

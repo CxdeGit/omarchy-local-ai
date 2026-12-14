@@ -13,7 +13,8 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 from agent_local import (LocalError, resolve_model, key_path, choose_gpu, machine_profile,
-                         free_memory, say, meminfo, gib, _read, endpoint, write_atomic, manifest_kind, UNIT_PREFIX)
+                         free_memory, say, meminfo, gib, _read, endpoint, write_atomic, manifest_kind, UNIT_PREFIX,
+                         adapts_to_vram, load_catalog)
 
 
 # The machine the numbers came from. On AMD the kernel carries the GPU driver; an NVIDIA driver
@@ -255,6 +256,7 @@ def cmd_bench(argv):
     "catalog_version": active.get("catalog", {}).get("version"),
     "image": active["image"],
     "ctx": active["variant"].get("ctx"),
+    **({"variant_args": active["variant"].get("args", [])} if adapts_to_vram(active, load_catalog()) else {}),
     "machine": {
       "platform": active["profile"]["platform"],
       "gpu": active["gpu"],

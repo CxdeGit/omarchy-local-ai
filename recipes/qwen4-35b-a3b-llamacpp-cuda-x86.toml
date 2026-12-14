@@ -2,6 +2,7 @@ name = "Qwen4 35B-A3B"
 runtime = "llamacpp-cuda-x86"
 vendor = "qwen"
 architecture = "moe"
+adapt_to_vram = true
 # Screenshots and photos through the checkpoint's vision tower, loaded via --mmproj.
 input = ["text", "image"]
 # Its chat template refuses any other effort (pi's default is medium) with a 400.
