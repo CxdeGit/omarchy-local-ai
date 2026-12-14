@@ -108,6 +108,7 @@ MAX_INFERENCE_CONCURRENCY = 8
 HEADER_TIMEOUT_SECONDS = 5
 REQUEST_TIMEOUT_SECONDS = 30
 KOKORO_MAX_TOKENS = 480
+KOKORO_CJK_LANGUAGES = frozenset({"ja", "zh-cn", "zh-tw"})
 
 # Split clause punctuation while keeping numeric punctuation (3.14, 1,000, 10:30) and common abbreviations intact.
 _PUNCT_SPLIT_RE = re.compile(
@@ -151,7 +152,10 @@ KOKORO_LOCALES = {
   "es-mx": ("es-419", ("ef_dora", "em_alex", "em_santa")),
   "fr": ("fr-fr", ("ff_siwis",)),
   "it": ("it", ("if_sara", "im_nicola")),
+  "ja": ("ja", ("jf_nezumi",)),
   "pt-br": ("pt-br", ("pf_dora", "pm_alex", "pm_santa")),
+  "zh-cn": ("zh", ("zf_xiaobei",)),
+  "zh-tw": ("zh", ("zf_xiaobei",)),
 }
 
 
@@ -505,6 +509,15 @@ class KokoroTTSEngine:
     self._localized = KOKORO_LOCALES.get(language)
     if language != "en" and self._localized is None:
       raise ValueError(f"unsupported Kokoro language: {language}")
+    self._g2p = None
+    if language == "ja":
+      from misaki.ja import JAG2P
+
+      self._g2p = JAG2P()
+    elif language in ("zh-cn", "zh-tw"):
+      from misaki.zh import ZHG2P
+
+      self._g2p = ZHG2P()
     vocab: dict[str, int] = {}
     for line in tokens_txt.read_text(encoding="utf-8").splitlines():
       parts = line.rsplit(" ", 1)
@@ -586,7 +599,15 @@ class KokoroTTSEngine:
     if not cleaned:
       return b""
     sid, espeak_lang = self._resolve_voice(voice)
-    ipa = phonemize_with_espeak(cleaned, espeak_voice=espeak_lang)
+    if self._g2p is None:
+      ipa = phonemize_with_espeak(cleaned, espeak_voice=espeak_lang)
+    else:
+      if len(cleaned) > KOKORO_MAX_TOKENS:
+        raise ValueError(f"CJK synthesis accepts clauses of up to {KOKORO_MAX_TOKENS} characters")
+      with self._lock:
+        ipa, _ = self._g2p(cleaned)
+      if len(ipa) > KOKORO_MAX_TOKENS * 4:
+        raise ValueError("CJK phoneme expansion exceeds the synthesis limit")
     ids = [self._vocab[ch] for ch in ipa if ch in self._vocab]
     if not ids:
       return b""
@@ -738,6 +759,10 @@ class VoiceEngine:
     self.tts: KokoroTTSEngine | SherpaTTSEngine | PiperTTSEngine | None = None
     self.tts_language = language_code(tts_language)
     tts_base = self.tts_language.split("-")[0]
+    if tts_backend in ("kokoro", "kokoro-cjk") and (
+      (tts_backend == "kokoro-cjk") != (self.tts_language in KOKORO_CJK_LANGUAGES)
+    ):
+      raise ValueError("Japanese and Mandarin Kokoro need a kokoro-cjk runtime")
     if tts_backend == "kokoro" and tts_base == "en":
       self.tts_language = tts_base
     self.vad: SileroVADEngine | None = None
@@ -763,7 +788,7 @@ class VoiceEngine:
     elif tts_backend == "piper-native":
       self.tts = PiperTTSEngine(models_dir / "tts" / tts_backend, self.tts_language)
       self.models["tts"] = [Path(file).relative_to(models_dir).as_posix() for file in self.tts.files]
-    elif tts_backend != "kokoro":
+    elif tts_backend not in ("kokoro", "kokoro-cjk"):
       tts_code = tts_base if tts_backend == "supertonic" else self.tts_language
       self.tts = SherpaTTSEngine(models_dir / "tts" / tts_backend, tts_backend, threads, tts_code)
       self.models["tts"] = [Path(file).relative_to(models_dir).as_posix() for file in self.tts.files]
@@ -1059,7 +1084,7 @@ def main() -> int:
   parser.add_argument("--threads", type=int, default=0, help="CPU threads (0 = auto)")
   parser.add_argument("--stt", choices=("parakeet", "edda", "whisper-small-da", "whisper-cpu", "whisper-gpu"), default="parakeet")
   parser.add_argument("--stt-language", default="")
-  parser.add_argument("--tts", choices=("kokoro", "piper", "piper-native", "supertonic", "none"), default="kokoro")
+  parser.add_argument("--tts", choices=("kokoro", "kokoro-cjk", "piper", "piper-native", "supertonic", "none"), default="kokoro")
   parser.add_argument("--tts-language", default="en")
   args = parser.parse_args()
 

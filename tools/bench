@@ -292,6 +292,7 @@ def voice_transcript(rid, key, language, pcm, rate):
 
 
 def bench_voice_recognition(rid, key, language, parquet_path):
+  import numpy as np
   import pyarrow.parquet as parquet
   import soundfile
 
@@ -302,10 +303,10 @@ def bench_voice_recognition(rid, key, language, parquet_path):
   references, hypotheses, times = [], [], []
   for batch in source.iter_batches(batch_size=16, columns=["audio", "transcription"]):
     for row in batch.to_pylist():
-      audio, rate = soundfile.read(io.BytesIO(row["audio"]["bytes"]), dtype="int16")
-      if rate != 16000 or audio.ndim != 1:
-        raise LocalError("FLEURS test audio must be mono at 16 kHz")
-      pcm = audio.astype("<i2", copy=False).tobytes()
+      audio, rate = soundfile.read(io.BytesIO(row["audio"]["bytes"]), dtype="float32")
+      if rate != 16000 or audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
+        raise LocalError("FLEURS test audio must be nonempty finite mono audio at 16 kHz")
+      pcm = np.clip(audio * 32768, -32768, 32767).astype("<i2").tobytes()
       if not times:
         voice_transcript(rid, key, language, pcm, rate)
       text, elapsed_ms = voice_transcript(rid, key, language, pcm, rate)
@@ -346,6 +347,7 @@ def cmd_bench(argv):
   parser.add_argument("--language", default="en", help="language of the voice replies")
   parser.add_argument("--voice-language-id-cache", help="cache directory for the pinned spoken-language classifier")
   parser.add_argument("--voice-fleurs", help="one local FLEURS test split in parquet format")
+  parser.add_argument("--voice-roundtrip", action="store_true", help="transcribe the rendered complete replies")
   args = parser.parse_args(argv)
   active = resolve_model(args.recipe, running_only=True)
   kind = manifest_kind(active)
@@ -396,18 +398,20 @@ def cmd_bench(argv):
       voice_timings = {"language": args.language, "speech_available": not recognition_only}
       methods = []
       if not recognition_only:
-        tts, speech_samples = bench_voice(rid, key, args.language, replies, args.voice_language_id_cache)
+        tts, speech_samples = bench_voice(
+          rid, key, args.language, replies, args.voice_language_id_cache or args.voice_fleurs or args.voice_roundtrip,
+        )
         voice_timings.update(tts)
         methods.append("1 warmup and 3 repetitions through /v1/audio/speech, first PCM of the first clause and server synthesis time per second of audio")
       if args.voice_fleurs:
         voice_timings.update(bench_voice_recognition(rid, key, args.language, args.voice_fleurs))
         methods.append(f"one warmup then the complete {os.path.basename(args.voice_fleurs)} FLEURS test split via /v1/audio/transcriptions")
-        if speech_samples:
-          references = [" ".join(reply) for reply in replies] * 3
-          transcripts = [voice_transcript(rid, key, args.language, pcm, rate)[0] for pcm, rate in speech_samples]
-          metric, error = voice_error(args.language, references, transcripts)
-          voice_timings.update(roundtrip_metric=metric, roundtrip_error=error)
-          methods.append("round-trip error on each rendered reply through the same recognizer")
+      if speech_samples and (args.voice_fleurs or args.voice_roundtrip):
+        references = [" ".join(reply) for reply in replies] * 3
+        transcripts = [voice_transcript(rid, key, args.language, pcm, rate)[0] for pcm, rate in speech_samples]
+        metric, error = voice_error(args.language, references, transcripts)
+        voice_timings.update(roundtrip_metric=metric, roundtrip_error=error)
+        methods.append("round-trip error on each rendered reply through the same recognizer")
       timings = {"voice": voice_timings}
       method = "tools/bench: " + ". ".join(methods)
     else:
@@ -416,7 +420,7 @@ def cmd_bench(argv):
   finally:
     stop.set()
     sampler.join()
-  if voice and speech_samples:
+  if voice and speech_samples and args.voice_language_id_cache:
     from voice_language_id import MODEL, SpokenLanguage
 
     classifier = SpokenLanguage(args.voice_language_id_cache)
