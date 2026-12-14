@@ -2028,6 +2028,10 @@ def promotion_name(target):
   return f".{os.path.basename(target)}.promote"
 
 
+def promotion_marker(part):
+  return part + ".promoting"
+
+
 def partial_info(part, fd=None):
   try:
     info = os.fstat(fd) if fd is not None else os.lstat(part)
@@ -2245,6 +2249,7 @@ def _promote_part(part, handle, record):
     try:
       os.link(source, name, dst_dir_fd=directory, follow_symlinks=True)
     except FileExistsError:
+      write_atomic(promotion_marker(part), "")
       verified = promotion_name(target)
       os.link(source, verified, dst_dir_fd=directory, follow_symlinks=True)
       try:
@@ -2256,6 +2261,8 @@ def _promote_part(part, handle, record):
     raise LocalError(f"Can't install the verified blob for {record['path']}: {error.strerror}") from error
   finally:
     os.close(directory)
+  with contextlib.suppress(FileNotFoundError):
+    os.unlink(promotion_marker(part))
   with contextlib.suppress(FileNotFoundError):
     if os.path.samestat(info, os.lstat(part)):
       os.unlink(part)
@@ -2507,15 +2514,17 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
   Returns the file set id the unit mounts."""
   validate_files(files, roles)
   missing_blobs = {}
-  seen = set()
+  recovering = set()
   for record in files:
     path = blob_path(record)
-    if path not in seen:
-      seen.add(path)
-      # A crash can leave the collision link behind before the destination is replaced.
-      with contextlib.suppress(FileNotFoundError):
-        os.unlink(os.path.join(os.path.dirname(path), promotion_name(path)))
-    if not os.path.isfile(path):
+    if path in recovering or os.path.isfile(promotion_marker(partial_path(record))):
+      if path not in recovering:
+        # Keep the marker until the destination has the verified bytes.
+        with contextlib.suppress(FileNotFoundError):
+          os.unlink(os.path.join(os.path.dirname(path), promotion_name(path)))
+        recovering.add(path)
+      missing_blobs.setdefault(path, record)
+    elif not os.path.isfile(path):
       if adopt_seed(record, seed_dir):
         missing_blobs.pop(path, None)
       else:

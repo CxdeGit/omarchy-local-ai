@@ -1968,13 +1968,16 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
         appeared_blob.read_bytes() == appeared and not Path(a.partial_path(appeared_record)).exists())
   appeared_part = Path(a.partial_path(appeared_record))
   appeared_blob.rename(appeared_part)
+  appeared_blob.write_bytes(b"unverified collision")
+  promotion_marker = Path(a.promotion_marker(str(appeared_part)))
+  promotion_marker.touch()
   pending_promotion = appeared_blob.with_name(a.promotion_name(str(appeared_blob)))
   os.link(appeared_part, pending_promotion)
   with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=0)), patch.object(a._SAFE_OPENER, "open") as opener:
     a.materialize("promote-retry", [appeared_record], {})
   check("setup recovers a completed download interrupted during promotion",
         not opener.called and appeared_blob.read_bytes() == appeared
-        and not pending_promotion.exists() and not appeared_part.exists())
+        and not promotion_marker.exists() and not pending_promotion.exists() and not appeared_part.exists())
 
   oversized = b"oversized staging fixture"
   oversized_record = dict(cut_record, size=len(oversized), sha256=hashlib.sha256(oversized).hexdigest())
