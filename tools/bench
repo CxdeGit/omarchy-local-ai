@@ -206,20 +206,26 @@ def bench_voice(rid, key, language, replies):
       first_at = time.monotonic()
       audio_bytes = len(first) + len(response.read())
       rate = int(response.headers["X-Sample-Rate"])
+      try:
+        synthesis_seconds = float(response.headers.get("X-Elapsed-Ms", "")) / 1000
+      except ValueError:
+        raise LocalError("The voice server did not report synthesis time") from None
+    if not math.isfinite(synthesis_seconds) or synthesis_seconds < 0:
+      raise LocalError("The voice server reported invalid synthesis time")
     if audio_bytes == 0 or rate <= 0:
       raise LocalError("The server answered without speech")
-    return first_at - start, time.monotonic() - start, audio_bytes / (2 * rate)
+    return first_at - start, synthesis_seconds, audio_bytes / (2 * rate)
 
   speech(replies[0][0])
   first_times = []
-  elapsed = audio_seconds = 0
+  synthesis_time = audio_seconds = 0
   for _ in range(3):
     for clauses in replies:
       for index, clause in enumerate(clauses):
-        first, total, seconds = speech(clause)
+        first, synthesis, seconds = speech(clause)
         if index == 0:
           first_times.append(first)
-        elapsed += total
+        synthesis_time += synthesis
         audio_seconds += seconds
   first_times.sort()
   return {
@@ -227,7 +233,7 @@ def bench_voice(rid, key, language, replies):
     "samples": len(first_times),
     "first_audio_p50_ms": round(first_times[math.ceil(len(first_times) * 0.5) - 1] * 1000, 1),
     "first_audio_p90_ms": round(first_times[math.ceil(len(first_times) * 0.9) - 1] * 1000, 1),
-    "tts_rtf": round(elapsed / audio_seconds, 4),
+    "tts_rtf": round(synthesis_time / audio_seconds, 4),
   }
 
 
@@ -290,7 +296,7 @@ def cmd_bench(argv):
       method = f"tools/bench: 1 warmup, then {BENCH_IMAGES} {BENCH_IMAGE_SIZE}x{BENCH_IMAGE_SIZE} images through /v1/images/generations at the recipe's default steps, the median kept"
     elif voice:
       timings = {"voice": bench_voice(rid, key, args.language, replies)}
-      method = "tools/bench: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and synthesis time divided by audio duration"
+      method = "tools/bench: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and server-reported synthesis time divided by audio duration"
     else:
       timings = bench_text(rid, key, corpus)
       method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed"

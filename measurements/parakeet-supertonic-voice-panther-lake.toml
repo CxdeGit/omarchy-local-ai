@@ -3,7 +3,7 @@ measured_at = "2026-12-14"
 image = "ghcr.io/omacom/omarchy-local-ai/voice-lite@sha256:90bcbc049080302a8ef692bdf81e5eddfef2a32ae6cb9b2e0e004fa366b7086b"
 load_seconds = 6.0
 fileset = "c72472632c5327f4"
-method = "tools/bench with --language da --voice-replies bench/voice-da.txt: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and synthesis time divided by audio duration"
+method = "tools/bench with --language da --voice-replies bench/voice-da.txt: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and server-reported synthesis time divided by audio duration"
 
 [machine]
 platform = "x86"
@@ -15,16 +15,16 @@ cpu = "Intel(R) Core(TM) Ultra X7 358H"
 
 [memory]
 observed_at_load_gib = 1.1
-peak_ram_gib = 1.876
-min_available_during_bench_gib = 19.2
+peak_ram_gib = 1.885
+min_available_during_bench_gib = 25.9
 total_gib = 30.9
 
 [voice]
 language = "da"
 samples = 24
-first_audio_p50_ms = 1218.1
-first_audio_p90_ms = 1837.7
-tts_rtf = 0.3678
+first_audio_p50_ms = 697.0
+first_audio_p90_ms = 990.3
+tts_rtf = 0.2126
 
 [[artifacts]]
 repo = "onnx-community/silero-vad"
