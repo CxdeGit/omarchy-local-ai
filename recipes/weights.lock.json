@@ -740,6 +740,84 @@
         "size": 641806176
       }
     ],
+    "KBLab/kb-whisper-small@3564d61a42fc210ceaa55a22a96dd64478959c78": [
+      {
+        "git_oid": "e3d256c988462aa153dcabe2aa38b8e9b436c06f",
+        "path": "added_tokens.json",
+        "sha256": "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1",
+        "size": 34604
+      },
+      {
+        "git_oid": "fd432502e7e5b203d1ee945e2c29757dc2d43e11",
+        "path": "config.json",
+        "sha256": "140db3a6a718f234e0b6ddbd12841fde9180b97b8689840601d4f4acc8c1d4e1",
+        "size": 3690
+      },
+      {
+        "git_oid": "88999388516d0246fde0ef7208ea98d52a27bf12",
+        "path": "generation_config.json",
+        "sha256": "90d06484338974d48edd3c047c304e139e978d1b2b8fd6eef129f4261f52f12f",
+        "size": 3911
+      },
+      {
+        "git_oid": "6038932a2a1f09a66991b1c2adae0d14066fa29e",
+        "path": "merges.txt",
+        "sha256": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+        "size": 493869
+      },
+      {
+        "path": "model.bin",
+        "sha256": "58bf16e6878108f898c4db7983d0f4ec01c4891500f7a2b3a2c9ce98b3c0029d",
+        "size": 483547016
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "4fe050cc61ebda02dacb2a0fd90bb5ae61300656d9339ca6107aeb53c69594da",
+        "size": 563189936
+      },
+      {
+        "git_oid": "dd6ae819ad738ac1a546e9f9282ef325c33b9ea0",
+        "path": "normalizer.json",
+        "sha256": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+        "size": 52666
+      },
+      {
+        "git_oid": "91876762a536a746d268353c5cba57286e76b058",
+        "path": "preprocessor_config.json",
+        "sha256": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d",
+        "size": 339
+      },
+      {
+        "git_oid": "bf69932dca4b3719b59fdd8f6cc1978109509f6c",
+        "path": "special_tokens_map.json",
+        "sha256": "e67ae3a0aaa99abcd9f187138e12db1f65c16a14761c50ef10eef2c174a7a691",
+        "size": 2194
+      },
+      {
+        "git_oid": "9b0bad37f49641a909da0574e2c58fdc286dcb9e",
+        "path": "tokenizer.json",
+        "sha256": "b2eda7f36f7ca45f3be94a568f1623453b4246083013dfe5db3fe43b9b35dd1b",
+        "size": 3931232
+      },
+      {
+        "git_oid": "ad2d2bfdf4bdf0323ad9966c8d235417368ed042",
+        "path": "tokenizer_config.json",
+        "sha256": "053e40687c8ad71e74ebab784a129d88b3e768ac156880d8542610b9153af307",
+        "size": 282604
+      },
+      {
+        "git_oid": "d7016e21da8776c8a9d577d0f559600f09a240eb",
+        "path": "vocab.json",
+        "sha256": "8f680bba319e01a653d2e8a5dbc17a9157179e0576e6ce74ce0c06356c6e24f9",
+        "size": 835550
+      },
+      {
+        "git_oid": "4f1403081291fea94e565ed322786d6e7d89246d",
+        "path": "vocabulary.json",
+        "sha256": "5ad28279db5e546349708b9a74736e2c018737ac5a600f1048f1f26c99b85b47",
+        "size": 1068103
+      }
+    ],
     "Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw@45ee5d0fd106c94a3d77f721e09cbb2f50e5a16b": [
       {
         "git_oid": "14e367895dbf40db85380acc67b2af38d9744d03",
@@ -2176,6 +2254,84 @@
         "size": 13235
       }
     ],
+    "NbAiLab/nb-whisper-small@e9bb5cb83cb74c96239fd506163aa97cff2fce4c": [
+      {
+        "git_oid": "e3d256c988462aa153dcabe2aa38b8e9b436c06f",
+        "path": "added_tokens.json",
+        "sha256": "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1",
+        "size": 34604
+      },
+      {
+        "git_oid": "0e62177995071340b1130cea4f3873c064d3dd27",
+        "path": "config.json",
+        "sha256": "51c48f695e0d9f23d5651fb3c41d9e21b97efcdd58140032965f3026144a21cd",
+        "size": 4594
+      },
+      {
+        "git_oid": "37d674e6f6ad3ab647374cd598973ca3c43e0f6c",
+        "path": "generation_config.json",
+        "sha256": "f3706d319620c1bb7e787b810b14cc4fda7de0d150272abfe733c089e728a17b",
+        "size": 3915
+      },
+      {
+        "git_oid": "3a00c89ee5e8ae0cb159a6ec838843fb2266fac6",
+        "path": "merges.txt",
+        "sha256": "78f27f801feb4283ae969d4cadacb28fc051b655647402b1a252c7079ea11c46",
+        "size": 493864
+      },
+      {
+        "path": "model.bin",
+        "sha256": "c16263d0dbbbd8a486899ab2375fbe67f29f0356d40180ac8ce2443c19a908f0",
+        "size": 967072097
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "72eabc8b35e1a08f19d49554daddc30d98ea11d1eee22c87186fcf4168c86dfe",
+        "size": 966995080
+      },
+      {
+        "git_oid": "dd6ae819ad738ac1a546e9f9282ef325c33b9ea0",
+        "path": "normalizer.json",
+        "sha256": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+        "size": 52666
+      },
+      {
+        "git_oid": "91876762a536a746d268353c5cba57286e76b058",
+        "path": "preprocessor_config.json",
+        "sha256": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d",
+        "size": 339
+      },
+      {
+        "git_oid": "f853563c16e15e406e925121e1232e69d81f6fc4",
+        "path": "special_tokens_map.json",
+        "sha256": "4679897a50cc1aea98b7d63b8c928b407f252683d3248add11d091e66cf0d5f1",
+        "size": 2190
+      },
+      {
+        "git_oid": "fe176d3641a6f51a72ee045ad03f9cd41ab8befb",
+        "path": "tokenizer.json",
+        "sha256": "87b38f7a654dbbda293bcdda048d2fb18af241fdd41c62496f8e732209610ec1",
+        "size": 2481189
+      },
+      {
+        "git_oid": "e17b1e10ad29e3530164ef838f2e277bfe40b5bd",
+        "path": "tokenizer_config.json",
+        "sha256": "348e80c42b59d4e005fdc7a68ad0244ed339e30eaaabcf805e8e28ef73e7d1e8",
+        "size": 282699
+      },
+      {
+        "git_oid": "d7016e21da8776c8a9d577d0f559600f09a240eb",
+        "path": "vocab.json",
+        "sha256": "8f680bba319e01a653d2e8a5dbc17a9157179e0576e6ce74ce0c06356c6e24f9",
+        "size": 835550
+      },
+      {
+        "git_oid": "4f1403081291fea94e565ed322786d6e7d89246d",
+        "path": "vocabulary.json",
+        "sha256": "5ad28279db5e546349708b9a74736e2c018737ac5a600f1048f1f26c99b85b47",
+        "size": 1068103
+      }
+    ],
     "PrunaAI/P-H3-Image-Comfy@44a0fb73f299da1bb715bdb5ff59ce3fd3c6f543": [
       {
         "path": "text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors",
@@ -3408,6 +3564,23 @@
       }
     ],
     "rhasspy/piper-voices@58a8b9408e89ae616f72cdef2df05ebce43aa58d": [
+      {
+        "git_oid": "8437b91c43d256bb33aa8d31358ad88a8e7391fb",
+        "path": "it/it_IT/paola/medium/MODEL_CARD",
+        "sha256": "5213acedfdf04bacd511b8635697741a753aac40b769e64d9c52a58b56f78950",
+        "size": 452
+      },
+      {
+        "path": "it/it_IT/paola/medium/it_IT-paola-medium.onnx",
+        "sha256": "f9b8658aa8c01f8280aa88488f6e7643a639b6225a81514c40440a01f6364a20",
+        "size": 63221984
+      },
+      {
+        "git_oid": "b6744e1851e24b73e449d7fdc6726d958552ab62",
+        "path": "it/it_IT/paola/medium/it_IT-paola-medium.onnx.json",
+        "sha256": "10e46e8534dd2d4051f1534ba6542f189f854454acea44a6d45ff464a83260fa",
+        "size": 6114
+      },
       {
         "git_oid": "365f194c4a17d53638b251a5c17e4134ff5a465d",
         "path": "nl/nl_NL/alex/medium/MODEL_CARD",
