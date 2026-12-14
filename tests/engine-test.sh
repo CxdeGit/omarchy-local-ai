@@ -1918,7 +1918,7 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
   with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + 3 * step)), \
        patch.object(a._SAFE_OPENER, "open", return_value=Body(whole)):
     raises("a restart without range support checks space before discarding a sparse prefix",
-           lambda: a.materialize("resume", [cut_record], {}), "bytes remaining plus 2 GiB reserve")
+           lambda: a.materialize("resume", [cut_record], {}), "bytes budgeted for downloads and restarts plus 2 GiB reserve")
   check("a refused restart leaves the original prefix available", cut_part.read_bytes() == whole[:5 * step])
   duplicate = dict(cut_record, dest="copy.gguf")
   with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + 3 * step)), \
@@ -1966,6 +1966,15 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
     a.download(appeared_record, quiet)
   check("promotion replaces a concurrently published path with verified bytes and cleans staging",
         appeared_blob.read_bytes() == appeared and not Path(a.partial_path(appeared_record)).exists())
+  appeared_part = Path(a.partial_path(appeared_record))
+  appeared_blob.rename(appeared_part)
+  pending_promotion = appeared_blob.with_name(a.promotion_name(str(appeared_blob)))
+  os.link(appeared_part, pending_promotion)
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=0)), patch.object(a._SAFE_OPENER, "open") as opener:
+    a.materialize("promote-retry", [appeared_record], {})
+  check("setup recovers a completed download interrupted during promotion",
+        not opener.called and appeared_blob.read_bytes() == appeared
+        and not pending_promotion.exists() and not appeared_part.exists())
 
   oversized = b"oversized staging fixture"
   oversized_record = dict(cut_record, size=len(oversized), sha256=hashlib.sha256(oversized).hexdigest())
@@ -1993,7 +2002,7 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
   with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + len(whole))), \
        patch.object(a._SAFE_OPENER, "open", side_effect=parallel_response) as opener:
     raises("parallel restarts share the reserve and the space for one replacement",
-           lambda: a.materialize("parallel", parallel, {}), "262,144 bytes remaining plus 2 GiB reserve")
+           lambda: a.materialize("parallel", parallel, {}), "262,144 bytes budgeted for downloads and restarts")
   check("together the two corrupt staging files cannot start two downloads", opener.call_count <= 1)
 
   dense = os.urandom(2 * step)
@@ -2003,7 +2012,7 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
   with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + step)), \
        patch.object(a._SAFE_OPENER, "open", return_value=Body(dense)):
     raises("a restart does not assume the old blocks can be reclaimed",
-           lambda: a.materialize("dense", [dense_record], {}), f"{2 * step:,} bytes remaining")
+           lambda: a.materialize("dense", [dense_record], {}), f"{2 * step:,} bytes budgeted for downloads and restarts")
   check("a restart refused with an allocated prefix preserves the prefix", dense_part.read_bytes() == dense[:step])
 
   with a.open_partial(str(dense_part)), patch.object(a._SAFE_OPENER, "open") as opener:
@@ -2030,6 +2039,21 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
   with patch.object(a._SAFE_OPENER, "open", side_effect=lambda *args, **kwargs: OversizedBody(oversized_response)):
     raises("oversized responses are rejected", lambda: a.download(dense_record, quiet), "Oversized read")
   check("an oversized response never writes outside its record's byte budget", not excess_sizes)
+
+  dense_part.write_bytes(dense[:step])
+  def corrupt_range(request, timeout=None):
+    if request.get_header("Range"):
+      body = Body(bytes(step))
+      body.status = 206
+      body.headers = {"Content-Range": f"bytes {step}-{len(dense) - 1}/{len(dense)}"}
+      return body
+    return Body(dense)
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + len(dense))), \
+       patch.object(a, "weight_urls", return_value=["https://mirror.invalid/m", "https://origin.invalid/m"]), \
+       patch.object(a._SAFE_OPENER, "open", side_effect=corrupt_range) as opener:
+    raises("a restart budgets for the bytes fetched since space was first checked",
+           lambda: a.materialize("dense", [dense_record], {}), f"{3 * step:,} bytes budgeted for downloads and restarts")
+  check("a full rewrite cannot spend the reserve after a corrupt range", opener.call_count == 1)
 
 # Pre-sizing the runtime image reserves its download and unpack share upfront, skipped
 # layers don't spike download speed, and unpacking advances the bar without faking speed.

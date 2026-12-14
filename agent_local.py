@@ -2024,6 +2024,10 @@ def partial_path(record):
   return os.path.join(data_dir(), "staging", os.path.basename(blob_path(record)) + ".part")
 
 
+def promotion_name(target):
+  return f".{os.path.basename(target)}.promote"
+
+
 def partial_info(part, fd=None):
   try:
     info = os.fstat(fd) if fd is not None else os.lstat(part)
@@ -2078,25 +2082,25 @@ class DownloadSpace:
     if self.remaining:
       self.check(self.remaining)
 
-  def check(self, remaining):
+  def check(self, remaining, restart=False):
     required = remaining + 2 * 2**30
     if required > self.free:
-      raise LocalError(f"Need {required:,} bytes free for downloads ({remaining:,} bytes remaining plus 2 GiB reserve), "
-                       f"{self.free:,} bytes available in {data_dir()}")
+      counted = "budgeted for downloads and restarts" if restart else "remaining"
+      when = " at setup admission" if restart else ""
+      raise LocalError(f"Need {required:,} bytes free for downloads ({remaining:,} bytes {counted} plus 2 GiB reserve), "
+                       f"{self.free:,} bytes available{when} in {data_dir()}")
 
   def check_staging(self, part, opened):
     saved = self.saved[part]
     if saved is not None and (not os.path.samestat(saved, opened) or saved.st_size != opened.st_size):
       raise LocalError(f"Can't resume download: staging file {part} changed after the disk check. Retry the setup.")
 
-  def restart(self, part):
+  def restart(self, staged_size):
     with self.lock:
-      saved = self.saved[part]
-      # A snapshot or reflink can keep the old prefix's blocks on disk.
-      remaining = self.remaining + (saved.st_size if saved is not None else 0)
-      self.check(remaining)
+      # Bytes fetched since admission can also be retained by a snapshot.
+      remaining = self.remaining + staged_size
+      self.check(remaining, restart=True)
       self.remaining = remaining
-      self.saved[part] = None
 
 
 def _hasher(record):
@@ -2241,7 +2245,7 @@ def _promote_part(part, handle, record):
     try:
       os.link(source, name, dst_dir_fd=directory, follow_symlinks=True)
     except FileExistsError:
-      verified = f".promote-{os.urandom(12).hex()}"
+      verified = promotion_name(target)
       os.link(source, verified, dst_dir_fd=directory, follow_symlinks=True)
       try:
         os.replace(verified, name, src_dir_fd=directory, dst_dir_fd=directory)
@@ -2276,7 +2280,8 @@ def _download_part(record, progress, cancel, part, handle, space):
   def reset_part():
     nonlocal counted
     if space is not None:
-      space.restart(part)
+      handle.flush()
+      space.restart(os.fstat(handle.fileno()).st_size)
     handle.seek(0)
     handle.truncate()
     handle.flush()
@@ -2502,8 +2507,14 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
   Returns the file set id the unit mounts."""
   validate_files(files, roles)
   missing_blobs = {}
+  seen = set()
   for record in files:
     path = blob_path(record)
+    if path not in seen:
+      seen.add(path)
+      # A crash can leave the collision link behind before the destination is replaced.
+      with contextlib.suppress(FileNotFoundError):
+        os.unlink(os.path.join(os.path.dirname(path), promotion_name(path)))
     if not os.path.isfile(path):
       if adopt_seed(record, seed_dir):
         missing_blobs.pop(path, None)
