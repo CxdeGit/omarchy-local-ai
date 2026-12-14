@@ -34,9 +34,9 @@ license = "apache-2.0"
 files = ["split_files/vae/flux2-vae.safetensors"]
 vae = "split_files/vae/flux2-vae.safetensors"
 
-# Measured: 10.7 GiB of GPU memory at its peak, generating at 1024x1024 in 5.4 s.
+# Measured on the capped N1x: 10.7 GiB peak GPU memory, 4.38 s per 1024x1024 image.
 [[variant]]
-peak_ram_gib = 12
+peak_ram_gib = 13.5
 peak_gpu_gib = 12
 
 [server]
