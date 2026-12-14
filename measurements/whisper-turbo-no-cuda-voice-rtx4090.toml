@@ -31,6 +31,7 @@ tts_rtf = 0.0171
 stt_samples = 357
 stt_split = "nb_no"
 stt_revision = "d5f215a493cfee7cb1c6cf53fca907904cd02f61"
+stt_sha256 = "2f632d6d98efe7500c4cff5932478fefbdd3070cc24a69eb68628f7760bdc00f"
 stt_metric = "wer"
 stt_error = 0.085564
 stt_p50_ms = 138.1

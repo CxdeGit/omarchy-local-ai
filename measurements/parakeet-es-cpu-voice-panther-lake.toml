@@ -28,6 +28,7 @@ tts_rtf = 0.1713
 stt_samples = 908
 stt_split = "es_419"
 stt_revision = "d5f215a493cfee7cb1c6cf53fca907904cd02f61"
+stt_sha256 = "f1e8b7f6eecb91d16b79d91bc1838d8b0e5ebc0b37b317e2b58eb8694c64d3c0"
 stt_metric = "wer"
 stt_error = 0.041804
 stt_p50_ms = 355.8

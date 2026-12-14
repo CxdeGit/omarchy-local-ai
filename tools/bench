@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Maintainer benchmark: run from a checkout against an already running model."""
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -292,28 +293,35 @@ def voice_transcript(rid, key, language, pcm, rate):
 
 
 def bench_voice_recognition(rid, key, language, parquet_path):
-  import numpy as np
-  import pyarrow.parquet as parquet
-  import soundfile
-
-  source = parquet.ParquetFile(parquet_path)
   split = VOICE_FLEURS_TEST.get(language.split("-")[0])
-  if split is None or os.path.basename(parquet_path) != f"{split[0]}.parquet" or source.metadata.num_rows != split[1]:
+  if split is None or os.path.basename(parquet_path) != f"{split[0]}.parquet":
     raise LocalError("Use the pinned FLEURS test parquet named after its configuration, such as de_de.parquet")
   references, hypotheses, times = [], [], []
-  for batch in source.iter_batches(batch_size=16, columns=["audio", "transcription"]):
-    for row in batch.to_pylist():
-      audio, rate = soundfile.read(io.BytesIO(row["audio"]["bytes"]), dtype="float32")
-      if rate != 16000 or audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
-        raise LocalError("FLEURS test audio must be nonempty finite mono audio at 16 kHz")
-      pcm = np.clip(audio * 32768, -32768, 32767).astype("<i2").tobytes()
-      if not times:
-        voice_transcript(rid, key, language, pcm, rate)
-      text, elapsed_ms = voice_transcript(rid, key, language, pcm, rate)
-      references.append(row["transcription"])
-      hypotheses.append(text)
-      times.append(elapsed_ms)
-  if not times or len(times) != source.metadata.num_rows:
+  with open(parquet_path, "rb") as handle:
+    digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    if digest != split[2]:
+      raise LocalError(f"{split[0]}.parquet does not match FLEURS revision {VOICE_FLEURS_REVISION}")
+    import numpy as np
+    import pyarrow.parquet as parquet
+    import soundfile
+
+    handle.seek(0)
+    source = parquet.ParquetFile(handle)
+    if source.metadata.num_rows != split[1]:
+      raise LocalError(f"{split[0]}.parquet does not have the expected number of test utterances")
+    for batch in source.iter_batches(batch_size=16, columns=["audio", "transcription"]):
+      for row in batch.to_pylist():
+        audio, rate = soundfile.read(io.BytesIO(row["audio"]["bytes"]), dtype="float32")
+        if rate != 16000 or audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
+          raise LocalError("FLEURS test audio must be nonempty finite mono audio at 16 kHz")
+        pcm = np.clip(audio * 32768, -32768, 32767).astype("<i2").tobytes()
+        if not times:
+          voice_transcript(rid, key, language, pcm, rate)
+        text, elapsed_ms = voice_transcript(rid, key, language, pcm, rate)
+        references.append(row["transcription"])
+        hypotheses.append(text)
+        times.append(elapsed_ms)
+  if len(times) != split[1]:
     raise LocalError("Could not measure every FLEURS test utterance")
   metric, error = voice_error(language, references, hypotheses)
   times.sort()
@@ -321,6 +329,7 @@ def bench_voice_recognition(rid, key, language, parquet_path):
     "stt_samples": len(times),
     "stt_split": split[0],
     "stt_revision": VOICE_FLEURS_REVISION,
+    "stt_sha256": digest,
     "stt_metric": metric,
     "stt_error": error,
     "stt_p50_ms": round(times[math.ceil(len(times) * 0.5) - 1], 1),

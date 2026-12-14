@@ -27,6 +27,7 @@ speech_available = false
 stt_samples = 382
 stt_split = "ko_kr"
 stt_revision = "d5f215a493cfee7cb1c6cf53fca907904cd02f61"
+stt_sha256 = "1a8319fc61c7996e8c15acde633786de97054e28ae1e463eb13901716176a7ec"
 stt_metric = "cer"
 stt_error = 0.052093
 stt_p50_ms = 131.7

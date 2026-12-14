@@ -27,6 +27,7 @@ speech_available = false
 stt_samples = 650
 stt_split = "ja_jp"
 stt_revision = "d5f215a493cfee7cb1c6cf53fca907904cd02f61"
+stt_sha256 = "e954b67e934b9a31d7a74a070a75225379660d50c8d1aacdb755852c57f23e6b"
 stt_metric = "cer"
 stt_error = 0.053357
 stt_p50_ms = 148.7
