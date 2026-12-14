@@ -13,6 +13,8 @@ import struct
 import subprocess
 import tempfile
 import threading
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -177,6 +179,43 @@ def _req(port: int, method: str, path: str, body: bytes = b"", headers: dict[str
     conn.close()
 
 
+def _check_sherpa_tts(m, root: Path) -> None:
+  piper_dir = root / "piper"
+  piper_dir.mkdir()
+  (piper_dir / "voice.onnx").touch()
+  (piper_dir / "tokens.txt").touch()
+  supertonic_dir = root / "supertonic"
+  supertonic_dir.mkdir()
+  for filename in m.SUPERTONIC_FILES.values():
+    (supertonic_dir / filename).touch()
+
+  # Exercise the real sherpa configuration types and eSpeak. Stub native
+  # inference here so this smoke test does not download production weights.
+  samples = np.array([0.25, -0.5], dtype=np.float32)
+  with patch.object(m.sherpa_onnx, "OfflineTts") as native:
+    native.return_value.sample_rate = 24000
+    native.return_value.generate.return_value = SimpleNamespace(samples=samples)
+    supertonic = m.SherpaTTSEngine(supertonic_dir, "supertonic", 2, "da")
+    piper = m.SherpaTTSEngine(piper_dir, "piper", 2, "da")
+    supertonic_model = native.call_args_list[0].args[0].model
+    piper_model = native.call_args_list[1].args[0].model
+    assert supertonic_model.supertonic.vocoder == str(supertonic_dir / m.SUPERTONIC_FILES["vocoder"])
+    assert piper_model.vits.model == str(piper_dir / "voice.onnx")
+
+    pcm = supertonic.synthesize("Husk din aftale.", "man", 1.1, "da")
+    text, config = native.return_value.generate.call_args.args
+    assert text == "Husk din aftale." and config.extra == {"lang": "da"}
+    assert config.sid == 5 and config.num_steps == 8 and abs(config.speed - 1.1) < 1e-6
+    assert pcm == m.float32_to_pcm_s16(samples) and supertonic.sample_rate == 24000
+
+    pcm = piper.synthesize("Husk din aftale.", "man", 1.0, "da")
+    text, config = native.return_value.generate.call_args.args
+    assert text == "" and len(config.phoneme_codepoints) == 1
+    phonemes = "".join(chr(codepoint) for codepoint in config.phoneme_codepoints[0])
+    assert phonemes and phonemes != "Husk din aftale."
+    assert pcm == m.float32_to_pcm_s16(samples) and piper.sample_rate == 24000
+
+
 def main() -> None:
   m = _load_voice_server()
 
@@ -204,6 +243,7 @@ def main() -> None:
   # 2. Real ONNX Runtime loading for Silero VAD, Smart Turn, and Kokoro TTS + HTTP route contracts
   with tempfile.TemporaryDirectory(prefix="voice-smoke-") as td:
     models_dir = Path(td)
+    _check_sherpa_tts(m, models_dir)
     _write_smoke_models(models_dir)
     found = m.discover_models(models_dir)
     assert found["vad"] == ["onnx/model.onnx"], found

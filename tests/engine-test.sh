@@ -3295,6 +3295,25 @@ raises("resolve_best still requires a GPU for text on a CPU-only machine",
 gpu_best_rid, _, _, gpu_best_gpu = a.resolve_best(voice_cat, profile, field="voice")
 check("resolve_best falls back to cpu voice model when a GPU class lists no voice recipe",
       gpu_best_rid == "parakeet-kokoro-voice" and gpu_best_gpu["family"] == "cpu", repr((gpu_best_rid, gpu_best_gpu)))
+localized_cpu = dict(voice_rec, name="Danish CPU", voice_languages=["da"])
+localized_gpu = dict(voice_rec, name="Danish GPU", runtime=recipe["runtime"], voice_languages=["da"],
+                     variant=[{"peak_ram_gib": 8192, "peak_gpu_gib": 8192}])
+gpu_voice_class = dict(entry, voice={"da": ["danish-gpu"]})
+localized_best = {"class": [
+  gpu_voice_class,
+  {"gpu": "cpu", "ram_class": 32, "voice": {"en": ["parakeet-kokoro-voice"], "da": ["danish-cpu"]}},
+  {"gpu": "cpu", "ram_class": 64, "voice": {"en": ["parakeet-kokoro-voice"]}},
+]}
+localized_cat = SimpleNamespace(root=voice_cat.root, runtimes=voice_cat.runtimes, best=localized_best,
+                               recipes={**voice_cat.recipes, "danish-cpu": localized_cpu, "danish-gpu": localized_gpu})
+check("a voice language inherits its own list from a smaller class",
+      a.match_class(localized_best, profile, a.cpu_device(profile), "voice", "en")["ram_class"] == 64
+      and a.match_class(localized_best, profile, a.cpu_device(profile), "voice", "da")["ram_class"] == 32)
+check("an oversized Danish GPU voice falls back to the Danish CPU voice",
+      a.resolve_best(localized_cat, profile, field="voice", language="da")[0] == "danish-cpu")
+raises("a missing voice language has no English fallback",
+       lambda: a.resolve_best(localized_cat, cpu_only_profile, field="voice", language="sv"),
+       "No voice model is recommended for sv")
 voice_cpu_rows = {row["id"]: row for row in a.recipe_listing(voice_cat, cpu_only_profile)}
 check("recipe_listing marks the cpu voice pick as best and available on a CPU-only machine",
       voice_cpu_rows["parakeet-kokoro-voice"]["available"] and voice_cpu_rows["parakeet-kokoro-voice"]["best"], repr(voice_cpu_rows))
