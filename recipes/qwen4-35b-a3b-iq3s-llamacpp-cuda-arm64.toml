@@ -4,6 +4,7 @@ vendor = "qwen"
 architecture = "moe"
 input = ["text", "image"]
 reasoning_efforts = ["low", "high", "xhigh"]
+experimental = true
 
 [[hardware]]
 gpu = "nvidia-gb10"
@@ -21,11 +22,12 @@ files = [
 model = "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf"
 
 # Use the guard ceilings from the bounded fit run as the catalog requirements.
+# At the measured peak, a 32 GB N1x has about 3 GiB left for the desktop.
 [[variant]]
 ctx = 65536
 peak_ram_gib = 23
 peak_gpu_gib = 20.25
-n1x_desktop_reserve_gib = 2.5
+n1x_desktop_reserve_gib = 2.4
 
 [sampling]
 temperature = 1.0
