@@ -67,6 +67,18 @@ recipes = ["inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
 voice_brains = ["inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 music = ["ace-step-1.5-turbo-acestep-cuda"]
+# The multilingual Voice runtimes fit within 7 GiB RAM and 4 GiB GPU memory.
+[class.voice]
+de = ["whisper-turbo-piper-de-cuda-voice"]
+es-MX = ["whisper-turbo-es-mx-cuda-voice"]
+fr = ["whisper-turbo-fr-cuda-voice"]
+ja = ["whisper-turbo-kokoro-ja-cuda-voice", "whisper-turbo-ja-cuda-recognition"]
+ko = ["whisper-turbo-ko-cuda-recognition"]
+nl = ["whisper-turbo-nl-cuda-voice"]
+no = ["whisper-turbo-no-cuda-voice"]
+pt-BR = ["whisper-turbo-pt-br-cuda-voice"]
+zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
+zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
 # Inkling 2 Mini leads at 64 GB and fits in 41 GiB with one stream; Qwen4 35B-A3B follows in 36 GiB with the
 # full 262K window. In a blind-judged run of Omarchy's theme, plugin, app and game make tasks on an RTX 5090
@@ -85,16 +97,6 @@ videos = ["minimax-h3-sdcpp-cuda"]
 music = ["ace-step-1.5-turbo-acestep-cuda"]
 [class.voice]
 da = ["edda-supertonic-voice-gb10"]
-de = ["whisper-turbo-piper-de-cuda-voice"]
-es-MX = ["whisper-turbo-es-mx-cuda-voice"]
-fr = ["whisper-turbo-fr-cuda-voice"]
-ja = ["whisper-turbo-kokoro-ja-cuda-voice", "whisper-turbo-ja-cuda-recognition"]
-ko = ["whisper-turbo-ko-cuda-recognition"]
-nl = ["whisper-turbo-nl-cuda-voice"]
-no = ["whisper-turbo-no-cuda-voice"]
-pt-BR = ["whisper-turbo-pt-br-cuda-voice"]
-zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
-zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
 # Two DGX Sparks cabled through their ConnectX-7 ports: the pair's own class, tried before either Spark's own.
 # DeepSeek V4.1 Flash decodes nearly twice as fast as GLM-5.3 Flash, leads it at coding and holds 1M tokens;
