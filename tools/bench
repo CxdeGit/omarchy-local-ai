@@ -222,6 +222,8 @@ def bench_voice(rid, key, language, replies, check_language):
   synthesis_time = audio_seconds = 0
   for _ in range(3):
     for clauses in replies:
+      reply_pcm = bytearray()
+      reply_rate = None
       for index, clause in enumerate(clauses):
         first, synthesis, pcm, rate = speech(clause)
         if index == 0:
@@ -229,7 +231,12 @@ def bench_voice(rid, key, language, replies, check_language):
         synthesis_time += synthesis
         audio_seconds += len(pcm) / (2 * rate)
         if check_language:
-          samples.append((pcm, rate))
+          if reply_rate not in (None, rate):
+            raise LocalError("A voice reply changed sample rate between clauses")
+          reply_rate = rate
+          reply_pcm.extend(pcm)
+      if check_language:
+        samples.append((reply_pcm, reply_rate))
   first_times.sort()
   return {
     "language": language,
@@ -318,9 +325,9 @@ def cmd_bench(argv):
     if any(code != args.language for code in detected):
       counts = ", ".join(f"{code}: {detected.count(code)}" for code in sorted(set(detected)))
       raise LocalError(f"Expected every voice sample in {args.language}. Detected {counts}")
-    voice_timings.update(language_id_model=MODEL, language_id_checked=len(detected),
+    voice_timings.update(language_id_model=MODEL, language_id_unit="reply", language_id_checked=len(detected),
                          language_id_matching=len(detected))
-    method += ". Spoken-language ID on each rendered clause after the timing run."
+    method += ". Spoken-language ID on each complete rendered reply after the timing run."
   mem = meminfo()
   pins = []
   for f in active["files"]:
@@ -350,7 +357,7 @@ def cmd_bench(argv):
       "total_gib": round(gib(mem.get("MemTotal", 0)), 1),
       # What the GPU held at its busiest: the load's share plus what generating took on top, or
       # where the driver counts by process, the most the server's processes held.
-      **({"peak_gpu_gib": round(max(held) / 1024, 1) if any(held) else round(observed["gpu_used_gib"] + low_gpu[0] - min(low_gpu), 1)} if (image or not gpu.get("unified")) and (any(held) or observed.get("gpu_used_gib") is not None) else {}),
+      **({"peak_gpu_gib": round(max(held) / 1024, 1) if any(held) else round(observed["gpu_used_gib"] + low_gpu[0] - min(low_gpu), 1)} if (image or voice or not gpu.get("unified")) and (any(held) or observed.get("gpu_used_gib") is not None) else {}),
     },
     "load_seconds": observed.get("load_seconds"),
     # A Hugging Face revision fixes every file's bytes, and the file set hashes the ones used.
@@ -361,7 +368,7 @@ def cmd_bench(argv):
   }
   text = toml_dumps(record)
   if args.output:
-    write_atomic(args.output, text)
+    write_atomic(os.path.abspath(args.output), text)
     say(f"Wrote {args.output}")
   else:
     print(text)

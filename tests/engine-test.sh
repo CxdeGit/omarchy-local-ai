@@ -3304,14 +3304,21 @@ with tempfile.TemporaryDirectory() as evidence:
   check("a localized recommendation needs spoken-language evidence", any("spoken-language" in e for e in run_validation()))
   lid_evidence = (
     f'recipe = "danish-cpu"\nimage = "{voice_rt["image"]}"\n'
+    '[machine]\ngpu = "cpu"\n'
     '[voice]\nlanguage = "da"\nlanguage_id_model = "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"\n'
-    'language_id_checked = 8\nlanguage_id_matching = 8\n'
+    'language_id_unit = "reply"\nlanguage_id_checked = 8\nlanguage_id_matching = 8\n'
+    + "".join(f'[[artifacts]]\nrepo = "{pin["repo"]}"\nrevision = "{pin["revision"]}"\n'
+              for pin in localized_cpu["artifacts"])
   )
   evidence_path.write_text(lid_evidence)
   check("a localized recommendation accepts matching evidence", not run_validation())
   evidence_path.write_text(lid_evidence.replace("matching = 8", "matching = 7"))
   check("a localized recommendation requires every checked sample to match",
         any("spoken-language" in e for e in run_validation()))
+  evidence_path.write_text(lid_evidence.replace('repo = "test/tts"', 'repo = "test/other-tts"'))
+  check("language evidence must match the recipe's weights", any("spoken-language" in e for e in run_validation()))
+  evidence_path.write_text(lid_evidence.replace('language_id_unit = "reply"', 'language_id_unit = "clause"'))
+  check("language evidence classifies complete replies", any("spoken-language" in e for e in run_validation()))
 localized_gpu = dict(voice_rec, name="Danish GPU", runtime=recipe["runtime"], voice_languages=["da"],
                      variant=[{"peak_ram_gib": 8192, "peak_gpu_gib": 8192}])
 gpu_voice_class = dict(entry, voice={"da": ["danish-gpu"]})

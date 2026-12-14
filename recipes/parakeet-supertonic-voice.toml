@@ -3,7 +3,6 @@ vendor = "omarchy"
 kind = "voice"
 runtime = "voice-lite-localized"
 voice_languages = ["da"]
-experimental = true
 download_gib = 0.85
 
 [server]

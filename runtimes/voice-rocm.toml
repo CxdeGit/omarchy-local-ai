@@ -1,0 +1,17 @@
+# ROCm Edda with CPU Supertonic for synthesis at playback speed.
+image = "ghcr.io/omacom/omarchy-local-ai/voice-rocm@sha256:f9dd2b8449daf1d9f200d127b977cbd9638dd191f6e109317e7d42c1a1c852f4"
+tier = "third-party"
+review = "reviews/voice-rocm-f9dd2b8449da.toml"
+api = "voice"
+port = 8086
+command = ["voice-server", "--host", "0.0.0.0", "--port", "8086"]
+health = { probe = ["voice-server", "--health-check", "http://127.0.0.1:8086/health", "--api-key-file", "/tmp/omarchy-local-api-key"] }
+run = { devices = ["render", "kfd"], group_add = "keep-groups", tmpfs = "/tmp" }
+gpus = ["amd-strix-halo"]
+arch = "x86_64"
+reserved = ["--host", "--port", "VOICE_API_KEY"]
+
+[inputs]
+model = { arg = "--models" }
+key = { file_arg = "--api-key-file" }
+alias = { arg = "--alias" }

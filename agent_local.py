@@ -1413,7 +1413,7 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
   return errors
 
 
-def verified_speech_language(root, hardware, recipe, language, runtime):
+def verified_speech_language(root, hardware, rid, recipe, language, runtime):
   measured = hardware.get("measured")
   if not isinstance(measured, str) or not _safe_relpath(measured, "measured", []):
     return False
@@ -1423,15 +1423,25 @@ def verified_speech_language(root, hardware, recipe, language, runtime):
   except (OSError, ValueError):
     return False
   voice = record.get("voice")
-  if not isinstance(voice, dict):
+  machine = record.get("machine")
+  if not isinstance(voice, dict) or not isinstance(machine, dict):
     return False
+  recorded_pins = record.get("artifacts")
+  recipe_pins = recipe.get("artifacts")
+  if not isinstance(recorded_pins, list) or not isinstance(recipe_pins, list):
+    return False
+  recorded_revisions = {(str(pin.get("repo")), str(pin.get("revision"))) for pin in recorded_pins if isinstance(pin, dict)}
+  recipe_revisions = {(str(pin.get("repo")), str(pin.get("revision"))) for pin in recipe_pins if isinstance(pin, dict)}
   classifier = voice.get("language_id_model")
   checked = voice.get("language_id_checked")
   return (
-    record.get("recipe") == recipe
+    record.get("recipe") == rid
     and isinstance(record.get("image"), str)
     and record.get("image") == runtime.get("image")
+    and machine.get("gpu") == hardware.get("gpu")
+    and recorded_revisions == recipe_revisions
     and voice.get("language") == language
+    and voice.get("language_id_unit") == "reply"
     and classifier == "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"
     and type(checked) is int and checked >= 8
     and type(voice.get("language_id_matching")) is int
@@ -1513,7 +1523,7 @@ def validate_best(best, recipes, root=None, runtimes=None):
       elif root is not None and kind == "voice" and language != "en":
         runtime_id = recipe.get("runtime")
         runtime = (runtimes or {}).get(runtime_id, {}) if isinstance(runtime_id, str) else {}
-        if not any(verified_speech_language(root, hw, name, language, runtime) for hw in qualified):
+        if not any(verified_speech_language(root, hw, name, recipe, language, runtime) for hw in qualified):
           errors.append(f"{where}.{field}: '{name}' needs a passing spoken-language check for this image and GPU")
   return errors
 

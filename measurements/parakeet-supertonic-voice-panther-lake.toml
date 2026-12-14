@@ -3,7 +3,7 @@ measured_at = "2026-12-14"
 image = "ghcr.io/omacom/omarchy-local-ai/voice-lite@sha256:90bcbc049080302a8ef692bdf81e5eddfef2a32ae6cb9b2e0e004fa366b7086b"
 load_seconds = 6.0
 fileset = "c72472632c5327f4"
-method = "tools/bench with --language da --voice-replies bench/voice-da.txt: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and server-reported synthesis time divided by audio duration"
+method = "tools/bench with --language da --voice-replies bench/voice-da.txt: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and server-reported synthesis time divided by audio duration. VoxLingua107 classified the eight complete listening replies for each published Supertonic INT8 preset."
 
 [machine]
 platform = "x86"
@@ -25,6 +25,10 @@ samples = 24
 first_audio_p50_ms = 697.0
 first_audio_p90_ms = 990.3
 tts_rtf = 0.2126
+language_id_model = "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"
+language_id_unit = "reply"
+language_id_checked = 16
+language_id_matching = 16
 
 [[artifacts]]
 repo = "onnx-community/silero-vad"

@@ -26,7 +26,7 @@ class SpokenLanguage:
       self.classifier = EncoderClassifier.from_hparams(
         source=snapshot, savedir=savedir, use_auth_token=False,
         overrides={"pretrained_path": snapshot},
-        local_strategy=LocalStrategy.COPY, run_opts={"device": "cpu"},
+        local_strategy=LocalStrategy.NO_LINK, run_opts={"device": "cpu"},
       )
 
   def classify(self, pcm, rate):
