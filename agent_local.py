@@ -107,6 +107,7 @@ KINDS = ("text", "image", "video", "music", "voice")
 # Where best.toml lists each kind's recommendations, in order of preference: the agents' text
 # models, and the models that make pictures, clips, music and speech beside them.
 BEST_FIELDS = {"text": "recipes", "image": "images", "video": "videos", "music": "music", "voice": "voice"}
+BEST_USES = {**BEST_FIELDS, "voice-brain": "voice_brains"}
 # How the engine checks a server it just started answers only with the key: an OpenAI-compatible
 # /v1/models that lists the recipe id, stable-diffusion.cpp's model status reporting ready, or
 # acestep.cpp's / sa3-server's / voice-server's list of the models it found.
@@ -1422,18 +1423,18 @@ def validate_best(best, recipes):
     if not isinstance(names, list):
       errors.append(f"{where}.recipes: must be a list")
       continue
-    if not any(entry.get(field) for field in BEST_FIELDS.values()):
-      errors.append(f"{where}: must recommend at least one model ({', '.join(BEST_FIELDS.values())})")
+    if not any(entry.get(field) for field in BEST_USES.values()):
+      errors.append(f"{where}: must recommend at least one model ({', '.join(BEST_USES.values())})")
       continue
     # `recipes` choose the agents' model and `use best text`; the other kinds' lists, the models
     # recommended beside it, each its own `use best <kind>`.
     listed = []
-    for kind, field in BEST_FIELDS.items():
+    for kind, field in BEST_USES.items():
       values = names if field == "recipes" else entry.get(field, [])
       if not isinstance(values, list):
         errors.append(f"{where}.{field}: must be a list")
         continue
-      listed += [(field, kind, name) for name in values]
+      listed += [(field, "text" if kind == "voice-brain" else kind, name) for name in values]
     for field, kind, name in listed:
       recipe = recipes.get(name) if isinstance(name, str) else None
       if recipe is None:
@@ -1650,7 +1651,7 @@ def match_class(best, profile, gpu, field="recipes"):
   on the smallest machine that makes it."""
   want_kind, want_size = gpu_memory_class(profile, gpu)
   same = []
-  for entry in best["class"]:
+  for entry in best.get("class", []):
     if gpu_class(entry["gpu"]) != gpu_class(gpu["family"]) or not entry.get(field):
       continue
     mem = entry_memory_class(entry)
@@ -1666,10 +1667,7 @@ def resolve_best(catalog, profile, gpu=None, ctx=None, field="recipes"):
   `field` is the class's list to choose from: its text recipes, or another kind's list (BEST_FIELDS)."""
   if gpu is not None:
     return _resolve_class(catalog, profile, gpu, ctx, field)
-  candidates = sorted(profile["gpus"], key=gpu_rank, reverse=True)
-  cpu = cpu_device(profile)
-  if match_class(catalog.best, profile, cpu, field) is not None:
-    candidates.append(cpu)
+  candidates = best_devices(catalog, profile, field)
   if not candidates:
     raise LocalError("No supported GPU found on this machine")
   failures = []
@@ -1685,10 +1683,18 @@ def resolve_best(catalog, profile, gpu=None, ctx=None, field="recipes"):
   raise classed[0] if classed else failures[0][1]
 
 
+def best_devices(catalog, profile, field):
+  devices = sorted(profile["gpus"], key=gpu_rank, reverse=True)
+  cpu = cpu_device(profile)
+  if match_class(catalog.best, profile, cpu, field) is not None:
+    devices.append(cpu)
+  return devices
+
+
 def _resolve_class(catalog, profile, gpu, ctx=None, field="recipes"):
   entry = match_class(catalog.best, profile, gpu, field)
   if entry is None and match_class(catalog.best, profile, gpu) is not None:
-    kind = next((name for name, listed in BEST_FIELDS.items() if listed == field), field)
+    kind = next((name for name, listed in BEST_USES.items() if listed == field), field)
     raise LocalError(f"No {kind} model is recommended for this machine yet ({gpu['family']}, {gpu_memory_label(profile, gpu)})")
   if entry is None:
     near = [rid for rid, recipe in catalog.recipes.items() if any(gpu_class(hw.get("gpu")) == gpu_class(gpu["family"]) for hw in recipe.get("hardware", []))]
@@ -1697,6 +1703,15 @@ def _resolve_class(catalog, profile, gpu, ctx=None, field="recipes"):
       + (f"Recipes measured on the same GPU family: {', '.join(near)}" if near else "No recipes are measured on this GPU family yet.")
     )
   skipped = []
+  for rid, variant, reason in class_variants(catalog, profile, gpu, entry, ctx, field):
+    if variant:
+      return rid, variant, skipped, gpu
+    skipped.append((rid, reason))
+  details = "; ".join(f"{rid}: {reason}" for rid, reason in skipped)
+  raise LocalError(f"No recommended recipe fits this machine: {details}")
+
+
+def class_variants(catalog, profile, gpu, entry, ctx, field):
   for rid in entry.get(field, []):
     if rid not in catalog.recipes:
       continue
@@ -1705,11 +1720,19 @@ def _resolve_class(catalog, profile, gpu, ctx=None, field="recipes"):
     except LocalError as error:
       # A requested context this recipe has no variant for passes to the next recommendation.
       variant, reason = None, str(error)
-    if variant:
-      return rid, variant, skipped, gpu
-    skipped.append((rid, reason))
-  details = "; ".join(f"{rid}: {reason}" for rid, reason in skipped)
-  raise LocalError(f"No recommended recipe fits this machine: {details}")
+    yield rid, variant, reason
+
+
+def voice_brain_recommendations(catalog, profile):
+  field = BEST_USES["voice-brain"]
+  ordered = {}
+  for gpu in best_devices(catalog, profile, field):
+    entry = match_class(catalog.best, profile, gpu, field)
+    if entry:
+      for rid, variant, _ in class_variants(catalog, profile, gpu, entry, None, field):
+        if variant:
+          ordered[rid] = None
+  return list(ordered)
 
 
 def recipe_listing(catalog, profile, running=(), experimental=False, retired=False):
@@ -3581,6 +3604,29 @@ def check_headroom(variant, gpu):
   )
 
 
+def voice_variant(recipe, variant, profile, gpu, ctx):
+  """Choose the largest setup that fits beside existing workloads."""
+  available, gpu_free = free_memory(gpu)
+  uma_free = _uma_vram_free_gib(gpu)
+  for candidate in ordered_variants(recipe, gpu):
+    if ((not ctx or candidate.get("ctx") == ctx) and fits(candidate, profile, gpu)[0]
+        and candidate["peak_gpu_gib"] <= gpu["memory_gib"]
+        and _has_headroom(candidate, available, gpu_free, uma_free)):
+      return candidate
+  return variant
+
+
+def admit_voice_variant(recipe, variant, profile, gpu, ctx):
+  choice = voice_variant(recipe, variant, profile, gpu, ctx)
+  try:
+    return choice, check_headroom(choice, gpu)
+  except LocalError:
+    ready = voice_variant(recipe, variant, profile, gpu, ctx)
+    if ready is choice:
+      raise
+    return ready, check_headroom(ready, gpu)
+
+
 # ---------------------------------------------------------------- ranks on two machines
 #
 # A paired recipe's file set is materialized here as any other, then copied to the peer over the
@@ -4387,12 +4433,12 @@ def resolve_model(rid=None, running_only=False):
   return manifest
 
 
-def save_model(manifest, started=True):
+def save_model(manifest, started=True, keep_default=False):
   rid = manifest["recipe_id"]
   path = model_manifest_path(rid)
   text = json.dumps(manifest, indent=2) + "\n"
   write_atomic(path, text)
-  if started:
+  if started and not keep_default:
     remember_last(manifest)
   return path
 
@@ -4532,22 +4578,33 @@ def start_unit(rid):
   return time.time() - started
 
 
-def activate(manifest, recipe, runtime, gpu, key, catalog, profile):
+def require_idle_voice_unit(rid):
+  if unit_props(rid, "ActiveState").get("ActiveState", "") not in ("", "inactive", "failed"):
+    raise LocalError(f"{rid} already has a live unit")
+
+
+def activate(manifest, recipe, runtime, gpu, key, catalog, profile, replace_running=True):
   """Start a recipe from a resolved manifest. Other models keep running; a
   failure restores this recipe's previous unit, and restarts it if it ran."""
   rid = manifest["recipe_id"]
   previous_text = open(quadlet_path(rid)).read() if os.path.isfile(quadlet_path(rid)) else None
   was_running = unit_active(rid)
   container_text = render_container(rid, recipe, runtime, manifest["variant"], manifest["roles"], gpu, manifest["fileset"])
-  if was_running:
+  if not replace_running:
+    require_idle_voice_unit(rid)
+  elif was_running:
     say(f"Restarting {rid} with the new setup (its in-flight requests are interrupted)")
     write_status(catalog, profile, {rid: "deactivating"})
     stop_unit(rid)
   clear_error(rid)
+  setting_up = replace_running
   try:
     evict_idle_weights(keep=[rid])
     before_ram, before_gpu = check_headroom(manifest["variant"], gpu)
     before_peer = peer_free_gib(manifest)
+    if not replace_running:
+      require_idle_voice_unit(rid)
+    setting_up = True
     write_unit_files(rid, container_text)
     write_pair_setup(manifest)
     systemctl("reset-failed", unit_name(rid))
@@ -4555,12 +4612,14 @@ def activate(manifest, recipe, runtime, gpu, key, catalog, profile):
     load_seconds = start_unit(rid)
     post_start_checks(rid, key, runtime)
   except (LocalError, subprocess.CalledProcessError) as error:
+    if not setting_up:
+      raise
     stop_unit(rid)
     write_unit_files(rid, previous_text)
     if os.path.exists(pair_setup_path(rid)):
       os.unlink(pair_setup_path(rid))
     write_pair_setup(load_model(rid))
-    if previous_text is not None and was_running:
+    if replace_running and previous_text is not None and was_running:
       say(f"Restoring the previous setup of {rid}")
       systemctl("start", unit_name(rid))
     short = getattr(error, "short", None) or str(error).splitlines()[0]
@@ -4589,19 +4648,25 @@ def _lookup_recipe(catalog, target):
 def cmd_use(argv):
   parser = argparse.ArgumentParser(prog="omarchy models use")
   parser.add_argument("target", help="best, or a recipe id")
-  parser.add_argument("kind", nargs="?", choices=KINDS, help="with best: the kind of model, text, image, video, music or voice")
+  parser.add_argument("kind", nargs="?", choices=BEST_USES, help="with best: which recommendation to use")
   parser.add_argument("--ctx", type=int)
   parser.add_argument("--gpu")
   parser.add_argument("--seed", help="reuse matching files from this directory before downloading")
   parser.add_argument("--detach", action="store_true", help="set it up in the background; the local models panel shows its progress")
+  parser.add_argument("--for-voice", action="store_true", help="reuse an existing setup and keep the agents' default text model selected")
+  parser.add_argument("--voice-requested-ms", type=int, help=argparse.SUPPRESS)
   args = parser.parse_args(argv)
+  now_ms = time.time_ns() // 1_000_000
+  args.voice_requested_ms = min(args.voice_requested_ms or now_ms, now_ms)
+  if args.kind == "voice-brain":
+    args.for_voice = True
   catalog = load_catalog()
   profile = machine_profile()
   gpu = choose_gpu(profile, args.gpu) if args.gpu else None
   if args.target == "best" and args.kind is None:
     # Every kind has a best of its own, so best alone asks which.
-    say(f"Name the kind of model: omarchy models use best <{'|'.join(KINDS)}>")
-    for kind, field in BEST_FIELDS.items():
+    say(f"Name the kind of model: omarchy models use best <{'|'.join(BEST_USES)}>")
+    for kind, field in BEST_USES.items():
       try:
         say(f"  {kind}: {resolve_best(catalog, profile, gpu, field=field)[0]}")
       except LocalError:
@@ -4610,8 +4675,8 @@ def cmd_use(argv):
   if args.kind is not None and args.target != "best":
     raise LocalError(f"A kind goes with best: omarchy models use best {args.kind}")
   if args.target == "best":
-    best_ctx = args.ctx if args.kind == "text" else None
-    rid, variant, skipped, gpu = resolve_best(catalog, profile, gpu, best_ctx, field=BEST_FIELDS[args.kind])
+    best_ctx = args.ctx if args.kind in ("text", "voice-brain") else None
+    rid, variant, skipped, gpu = resolve_best(catalog, profile, gpu, best_ctx, field=BEST_USES[args.kind])
     for skipped_id, reason in skipped:
       say(f"Skipping {skipped_id}: {reason}")
     say(f"Best {args.kind} model for this machine ({gpu['family']}, {gpu_memory_label(profile, gpu)}): {rid}")
@@ -4626,20 +4691,21 @@ def cmd_use(argv):
       say(f"{rid} is experimental: kept for trying, and not recommended for any machine")
     elif recipe.get("retired"):
       say(f"{rid} is retired: no longer offered or recommended, and kept so a setup of it keeps working")
-  roomy = roomy_variant(catalog.recipes[rid], variant, profile, gpu)
+  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu)
   if roomy is not variant:
     say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of the GPU's memory, more than what else uses the card leaves: "
         f"setting up the one sized for {roomy['peak_gpu_gib']:g} GiB")
     variant = roomy
   measured_load = load_measurement(catalog, catalog.recipes[rid], profile, gpu).get("load_seconds")
   # Before a detached setup leaves this process, so polkit can still ask in the user's session.
-  raise_gpu_memory(variant, gpu, args.detach)
+  if not args.for_voice:
+    raise_gpu_memory(variant, gpu, args.detach)
   if args.detach:
     return detach_use(rid, args, catalog.recipes[rid], measured_load, gpu=gpu, variant=variant)
   # A first setup shows in the panel from now on: waiting for the lock, then
   # downloading, then loading once activate() writes its pending row.
   fresh = load_model(rid) is None
-  if fresh:
+  if fresh and not args.for_voice:
     if installing_idle(rid):
       begin_installing(rid, catalog.recipes[rid], measured_load)
     # The process carrying the setup is the one remove signals, from now on,
@@ -4651,7 +4717,18 @@ def cmd_use(argv):
       update_installing(rid, pid=os.getpid())
   try:
     with Lock():
-      if fresh and load_model(rid) is None and load_installing(rid) is None:
+      if args.for_voice:
+        if load_model(rid) is not None:
+          return _start(argparse.Namespace(recipe=rid, voice_requested_ms=args.voice_requested_ms), catalog, profile)
+        require_idle_voice_unit(rid)
+        variant, _ = admit_voice_variant(catalog.recipes[rid], variant, profile, gpu, args.ctx)
+        require_idle_voice_unit(rid)
+        owner = (load_installing(rid) or {}).get("pid")
+        if isinstance(owner, int) and owner != os.getpid() and os.path.exists(f"/proc/{owner}"):
+          raise LocalError(f"{rid} is already being set up")
+        begin_installing(rid, catalog.recipes[rid], measured_load)
+        fresh = True
+      elif fresh and load_model(rid) is None and load_installing(rid) is None:
         # remove cleared its record while it waited: nothing to fetch.
         raise LocalError(f"The setup of {rid} was cancelled")
       if fresh:
@@ -4675,11 +4752,12 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
   """Run the setup as a transient user unit, so it outlives the panel or
   terminal that asked for it; its output goes to the journal."""
   unit = install_unit(rid)
+  for_voice = getattr(args, "for_voice", False)
   if systemctl("is-active", "--quiet", unit).returncode == 0:
     say(f"{rid} is already being set up; follow it with: journalctl --user -u {unit} -f")
     return 0
   systemctl("reset-failed", unit)
-  if load_model(rid) is None and installing_idle(rid):
+  if not for_voice and load_model(rid) is None and installing_idle(rid):
     begin_installing(rid, recipe, measured_load)
   entry = ENGINE
   command = ["systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}", f"--description=Set up local model {rid}"]
@@ -4693,7 +4771,9 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
     if env.get(name):
       command.append(f"--setenv={name}")
   command += [entry, "use", rid]
-  ctx = args.ctx or (variant.get("ctx") if variant else None)
+  if for_voice:
+    command.extend(["--for-voice", "--voice-requested-ms", str(args.voice_requested_ms)])
+  ctx = args.ctx or (variant.get("ctx") if variant and not for_voice else None)
   if ctx:
     command += ["--ctx", str(ctx)]
   gpu_family = args.gpu or (gpu.get("family") if gpu and gpu.get("family") != "cpu" else None)
@@ -4704,7 +4784,7 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
   result = subprocess.run(command, capture_output=True, text=True, env=env)
   if result.returncode != 0:
     reason = (result.stderr.strip().splitlines() or ["systemd-run failed"])[-1]
-    if load_model(rid) is None:
+    if not for_voice and load_model(rid) is None:
       fail_installing(rid, reason)
     raise LocalError(f"Can't start the setup of {rid}: {reason}")
   say(f"Setting up {rid} in the background; the local models panel shows its progress, or follow it with: journalctl --user -u {unit} -f")
@@ -4713,6 +4793,7 @@ def detach_use(rid, args, recipe, measured_load=None, gpu=None, variant=None):
 
 def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=None):
   recipe = catalog.recipes[rid]
+  for_voice = getattr(args, "for_voice", False)
   runtime = catalog.runtimes[recipe["runtime"]]
   if runtime.get("tier") == "third-party":
     review = load_review(catalog, runtime)
@@ -4802,6 +4883,8 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
     try:
       check_headroom(variant, gpu)
     except LocalError as error:
+      if for_voice:
+        require_idle_voice_unit(rid)
       write_unit_files(rid, render_container(rid, recipe, runtime, variant, roles, gpu, fileset))
       write_pair_setup(manifest)
       clear_error(rid)
@@ -4823,8 +4906,8 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
       say(f"{first} play in the local models panel or run: omarchy models start {rid}")
       say(f"Manifest: {path}")
       return 0
-  activate(manifest, recipe, runtime, gpu, key, catalog, profile)
-  path = save_model(manifest)
+  activate(manifest, recipe, runtime, gpu, key, catalog, profile, replace_running=not for_voice)
+  path = save_model(manifest, keep_default=for_voice)
   clear_installing(rid)
   prune_filesets(rid, fileset)
   refresh_list_cache(catalog, profile)
@@ -5255,6 +5338,7 @@ def status_record(catalog, profile):
     "ram_total_gib": round(gib(meminfo().get("MemTotal", 0)), 1),
     **vram_fields,
     "best": None,
+    "voice_brains": voice_brain_recommendations(catalog, profile),
     # A Spark on the cable: none, available (not set up yet: address, host) or linked (host).
     "link": {"state": "linked", "host": profile["pair"]["host"]} if profile.get("pair") else link_state(),
   }
@@ -5692,38 +5776,67 @@ def cmd_start(argv):
 def _start(args, catalog, profile):
   manifest = resolve_model(args.recipe)
   rid = manifest["recipe_id"]
+  voice_requested_ms = getattr(args, "voice_requested_ms", None)
   if unit_active(rid):
     say(f"{rid} is already running at {endpoint(rid)}")
     return 0
+  if voice_requested_ms is not None:
+    if unit_props(rid, "ActiveState").get("ActiveState") == "deactivating" or stop_requested(rid, voice_requested_ms):
+      raise LocalError(f"{rid} is stopping")
   # Here too, not only at refresh: refresh may be what the old hooks failed to run.
   repair_unit_hooks()
   gpu = choose_gpu(profile, manifest["gpu"])
   # Shown as loading from the click on; the memory checks below take seconds.
   clear_error(rid)
-  with contextlib.suppress(FileNotFoundError):
-    os.unlink(stop_requested_path(rid))
+  if voice_requested_ms is None:
+    with contextlib.suppress(FileNotFoundError):
+      os.unlink(stop_requested_path(rid))
   started = time.time()
+  requested_ms = voice_requested_ms if voice_requested_ms is not None else started * 1000
   write_status(catalog, profile, {rid: "activating"})
   evict_idle_weights(keep=[rid])
+  variant = manifest["variant"]
   try:
-    if getattr(args, "make_room", False) and make_room(manifest["variant"], gpu, profile, keep=rid):
-      write_status(catalog, profile, {rid: "activating"})
-    before_ram, before_gpu = check_headroom(manifest["variant"], gpu)
+    if voice_requested_ms is not None:
+      variant, (before_ram, before_gpu) = admit_voice_variant(manifest["recipe"], variant, profile, gpu, variant.get("ctx"))
+    else:
+      if getattr(args, "make_room", False) and make_room(variant, gpu, profile, keep=rid):
+        write_status(catalog, profile, {rid: "activating"})
+      before_ram, before_gpu = check_headroom(variant, gpu)
     if manifest.get("image"):
       ensure_image(manifest["image"])
+    voice_setup = "# Running a Voice memory variant\n"
+    if variant != manifest["variant"] or _read(quadlet_path(rid)).startswith(voice_setup):
+      require_idle_voice_unit(rid)
+      container = render_container(rid, manifest["recipe"], manifest["runtime"], variant,
+                                   manifest["roles"], gpu, manifest["fileset"])
+      # Keep the live unit's variant for systemd restarts. The next text start restores the saved setup.
+      write_unit_files(rid, (voice_setup if variant != manifest["variant"] else "") + container)
+    write_pair_setup(dict(manifest, variant=variant))
   except LocalError as error:
     record_error(rid, error.short)
     write_status(catalog, profile)
     raise
-  if stop_requested(rid, started * 1000):
+  if stop_requested(rid, requested_ms):
     write_status(catalog, profile)
     say(f"{rid} was stopped before it finished loading")
     return 1
   before_peer = peer_free_gib(manifest)
   systemctl("reset-failed", unit_name(rid))
-  result = systemctl("start", unit_name(rid))
-  remember_last(manifest)
-  if result.returncode != 0 and stop_requested(rid, started * 1000):
+  if voice_requested_ms is not None and stop_requested(rid, requested_ms):
+    write_status(catalog, profile)
+    say(f"{rid} was stopped before it finished loading")
+    return 1
+  start_args = ["--job-mode=fail"] if voice_requested_ms is not None else []
+  result = systemctl("start", *start_args, unit_name(rid))
+  if voice_requested_ms is None:
+    remember_last(manifest)
+  elif result.returncode == 0 and stop_requested(rid, requested_ms):
+    stop_unit(rid)
+    write_status(catalog, profile)
+    say(f"{rid} was stopped before it finished loading")
+    return 1
+  if result.returncode != 0 and stop_requested(rid, requested_ms):
     write_status(catalog, profile)
     say(f"{rid} was stopped before it finished loading")
     return 1
