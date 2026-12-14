@@ -28,6 +28,7 @@ draft = "Inkling-2-Mini-DFlash2-Q4_K_M.gguf"
 ctx = 65536
 peak_ram_gib = 23
 peak_gpu_gib = 22
+n1x_desktop_reserve_gib = 2.5
 
 # Thinking Machines' generation defaults: temperature 1.0, no top-p or top-k cut.
 [sampling]

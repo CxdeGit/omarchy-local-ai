@@ -94,7 +94,8 @@ chip, so what either can run depends only on memory. Discrete NVIDIA GPUs are de
 the runtime's image works on the GPU (its `gpus`) and whether a variant fits the GPU's memory and
 RAM. A measurement on the machine's class is not needed; it gives the panel speeds to show, and
 `best.toml`, kept by hand and only for measured classes, decides what is recommended. Admission
-also checks current free RAM and GPU memory and reserves 8 GiB for the desktop.
+also checks current free RAM and GPU memory. Static fit reserves 8 GiB for the desktop by default.
+A variant sized for N1x laptops can set `n1x_desktop_reserve_gib` for the Linux-visible RAM left after firmware reservations.
 An Intel GPU is integrated graphics on the `xe` kernel driver (Lunar Lake and newer), named by
 `INTEL_FAMILIES` or else `intel-xe-<device id>`, addressing
 three quarters of RAM up to the kernel's `ttm.pages_limit`; `use` raises that limit as it does for a unified AMD GPU, so a model fits by the three quarters. Memory a GPU driver freed and still

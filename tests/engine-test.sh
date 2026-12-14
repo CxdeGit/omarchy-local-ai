@@ -220,6 +220,23 @@ check("an N1x laptop has a unified NVIDIA GPU of its own family", n1x["ram_class
 spark = dict(recipe, hardware=[{"gpu": "nvidia-gb10", "measured": "measurements/model.toml"}])
 check("an N1x runs what a GB10 with the same memory runs", a.runtime_supports(dict(runtime, gpus=["nvidia-gb10"]), n1x["gpus"][0]) and a.match_class({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128)]}, n1x, n1x["gpus"][0]) is not None)
 check("best treats the N1x and GB10 as one class", any("same selectors" in e for e in a.validate_best({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128, recipes=["spark"]), dict(entry, gpu="nvidia-n1x", ram_class=128, recipes=["spark"])]}, {"spark": spark})))
+bounded_spark_catalog = a.load_catalog()
+spark_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
+spark_inkling = "inkling-2-mini-q4xl-llamacpp-cuda-arm64"
+# The 64 GiB Omarchy N1x reported 60,315,900 KiB with the carve-out. Keep the
+# same reservations when modeling its 32 GiB counterpart.
+n1x_32_kib = 60_315_900 - 32 * 2**20
+for total_kib, should_fit in ((n1x_32_kib, True), (25 * 2**20, False)):
+  with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
+       patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
+       patch.object(a, "cached_pair", return_value=None), \
+       patch.object(a, "meminfo", return_value={"MemTotal": total_kib * 1024}):
+    bounded_n1x = a.machine_profile()
+  spark_rows = {row["id"]: row for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x)}
+  check(f"bounded Spark presets honor the N1x RAM floor at {bounded_n1x['ram_gib']:g} GiB",
+        spark_rows[spark_qwen]["available"] == spark_rows[spark_inkling]["available"] == should_fit
+        and spark_rows[spark_qwen]["best"] == should_fit)
+
 # Families that share a class may each have a measurement: a machine shows its own family's,
 # and one chip measurement applies across every RAM class.
 shared = Path(os.environ["HOME"]) / "shared-measurements"
