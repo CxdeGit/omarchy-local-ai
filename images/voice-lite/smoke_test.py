@@ -202,11 +202,14 @@ def _check_sherpa_tts(m, root: Path) -> None:
     assert supertonic_model.supertonic.vocoder == str(supertonic_dir / m.SUPERTONIC_FILES["vocoder"])
     assert piper_model.vits.model == str(piper_dir / "voice.onnx")
 
-    pcm = supertonic.synthesize("Husk din aftale.", "man", 1.1, "da")
+    pcm = supertonic.synthesize("Husk din aftale.", "woman", 1.1, "da")
     text, config = native.return_value.generate.call_args.args
     assert text == "Husk din aftale." and config.extra == {"lang": "da"}
-    assert config.sid == 5 and config.num_steps == 8 and abs(config.speed - 1.1) < 1e-6
+    assert config.sid == 0 and config.num_steps == 8 and abs(config.speed - 1.1) < 1e-6
     assert pcm == m.float32_to_pcm_s16(samples) and supertonic.sample_rate == 24000
+
+    supertonic.synthesize("Husk din aftale.", "man", 1.1, "da")
+    assert native.return_value.generate.call_args.args[1].sid == 5
 
     pcm = piper.synthesize("Husk din aftale.", "man", 1.0, "da")
     text, config = native.return_value.generate.call_args.args

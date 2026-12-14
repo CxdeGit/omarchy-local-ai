@@ -669,8 +669,7 @@ class ParakeetSTTEngine:
 
 class VoiceEngine:
   def __init__(self, models_dir: Path, threads: int, alias: str, tts_backend: str = "kokoro",
-               tts_language: str = "en", stt_backend: str = "parakeet",
-               tts_precision: str = "fp32") -> None:
+               tts_language: str = "en", stt_backend: str = "parakeet") -> None:
     self.threads = threads
     self.alias = alias
     self.models = discover_models(models_dir)
@@ -695,12 +694,7 @@ class VoiceEngine:
     elif self.models["stt"]:
       enc, dec, join, tok = [models_dir / p for p in self.models["stt"]]
       self.stt = ParakeetSTTEngine(enc, dec, join, tok, threads=threads)
-    if tts_backend == "chatterbox":
-      from voice_gpu import ChatterboxTTSEngine
-
-      self.tts = ChatterboxTTSEngine(models_dir / "tts" / "chatterbox", tts_precision)
-      self.models["tts"] = [Path(file).relative_to(models_dir).as_posix() for file in self.tts.files]
-    elif tts_backend != "kokoro":
+    if tts_backend != "kokoro":
       self.tts = SherpaTTSEngine(models_dir / "tts" / tts_backend, tts_backend, threads, self.tts_language)
       self.models["tts"] = [Path(file).relative_to(models_dir).as_posix() for file in self.tts.files]
     elif self.models["tts"]:
@@ -992,9 +986,8 @@ def main() -> int:
   parser.add_argument("--api-key-file", default="")
   parser.add_argument("--threads", type=int, default=0, help="CPU threads (0 = auto)")
   parser.add_argument("--stt", choices=("parakeet", "edda", "whisper-small-da"), default="parakeet")
-  parser.add_argument("--tts", choices=("kokoro", "piper", "supertonic", "chatterbox"), default="kokoro")
+  parser.add_argument("--tts", choices=("kokoro", "piper", "supertonic"), default="kokoro")
   parser.add_argument("--tts-language", default="en")
-  parser.add_argument("--tts-precision", choices=("fp32", "fp16", "bf16"), default="fp32")
   args = parser.parse_args()
 
   if args.health_check is not None:
@@ -1014,7 +1007,7 @@ def main() -> int:
   threads = args.threads if args.threads > 0 else detect_threads()
   engine = VoiceEngine(Path(args.models), threads=threads, alias=args.alias,
                        tts_backend=args.tts, tts_language=args.tts_language,
-                       stt_backend=args.stt, tts_precision=args.tts_precision)
+                       stt_backend=args.stt)
   print(
     f"voice-server: listening on {args.host}:{args.port} "
     f"(threads={threads}, load={engine.load_seconds}s, models={engine.models})",

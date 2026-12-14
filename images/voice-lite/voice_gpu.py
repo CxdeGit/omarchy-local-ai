@@ -1,6 +1,5 @@
 """Local GPU speech models for Voice, loaded only when selected by the recipe."""
 
-from contextlib import nullcontext
 from pathlib import Path
 import threading
 
@@ -36,35 +35,3 @@ class EddaSTTEngine:
       )
     text = str(result["text"]).strip()
     return text, "da" if text else ""
-
-
-class ChatterboxTTSEngine:
-  languages = frozenset({"da"})
-  voice_names = ["woman"]
-
-  def __init__(self, directory: Path, precision: str) -> None:
-    from chatterbox.mtl_tts import ChatterboxMultilingualTTS
-
-    require_gpu()
-    self.files = sorted(str(path) for path in directory.iterdir() if path.is_file())
-    self._model = ChatterboxMultilingualTTS.from_local(directory, device="cuda")
-    self.sample_rate = self._model.sr
-    self._precision = {"fp32": None, "fp16": torch.float16, "bf16": torch.bfloat16}[precision]
-    self._lock = threading.Lock()
-    self.synthesize("Hej, jeg er klar til at hjælpe.", "woman", 1.08, "da")
-
-  def synthesize(self, text: str, voice: str, speed: float, language: str) -> bytes:
-    if not text:
-      return b""
-    if voice not in self.voice_names:
-      raise ValueError(f"unsupported voice: {voice}")
-    precision = (torch.autocast(device_type="cuda", dtype=self._precision)
-                 if self._precision is not None else nullcontext())
-    with self._lock, torch.inference_mode(), precision:
-      samples = self._model.generate(text, language_id=language).float().cpu().numpy().reshape(-1)
-    speed = max(0.5, min(2.0, speed))
-    if speed != 1.0:
-      from librosa.effects import time_stretch
-
-      samples = time_stretch(samples, rate=speed)
-    return (np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
