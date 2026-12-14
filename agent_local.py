@@ -4438,7 +4438,7 @@ def variant_start_path(rid):
   return os.path.join(state_dir(), "variant-starts", rid)
 
 
-def repair_unit_hooks(wait=True, profile=None):
+def repair_unit_hooks(wait=True, profile=None, require_recovery=False):
   """Points the hooks of every model unit at this engine and drops legacy session ordering that
   serialized shutdown ahead of the compositor. A running model keeps its unit as it started; the
   repaired unit applies from its next start or stop. Under the lock, so a unit that use, update or
@@ -4472,9 +4472,12 @@ def repair_unit_hooks(wait=True, profile=None):
       if fixed != text:
         write_atomic(path, fixed if fixed.endswith("\n") else fixed + "\n")
         repaired.append(rid)
-    if (repaired or recovered) and systemctl("daemon-reload").returncode == 0:
-      for marker in recovered:
-        os.unlink(marker)
+    if repaired or recovered:
+      if systemctl("daemon-reload").returncode == 0:
+        for marker in recovered:
+          os.unlink(marker)
+      elif recovered and require_recovery:
+        raise LocalError("Can't reload the recovered model unit. Retry the model start.")
   return repaired
 
 
@@ -5687,7 +5690,7 @@ def _start(args, catalog, profile):
     return 0
   installed = manifest.copy()
   # Here too, not only at refresh: refresh may be what the old hooks failed to run.
-  repair_unit_hooks(profile=profile)
+  repair_unit_hooks(profile=profile, require_recovery=True)
   gpu = choose_gpu(profile, manifest["gpu"])
   # Shown as loading from the click on; the memory checks below take seconds.
   clear_error(rid)

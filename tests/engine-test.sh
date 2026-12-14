@@ -646,16 +646,22 @@ with tempfile.TemporaryDirectory() as model_home, patch.object(a, "home", return
         and a.load_model(qwen_id)["variant"] == qwen_fast)
 
   marker = Path(a.variant_start_path(qwen_id))
+  a.save_model(dict(qwen_manifest, variant=qwen_fallback), started=False)
   a.write_atomic(marker, "")
-  a.write_unit_files(qwen_id, a.render_container(qwen_id, qwen_recipe, qwen_runtime, qwen_fallback,
-                                                qwen_manifest["roles"], qwen_gpu, qwen_manifest["fileset"]))
-  qwen_systemctl.return_value = SimpleNamespace(returncode=1, stdout="")
+  a.write_unit_files(qwen_id, fast_unit)
+  qwen_memory.return_value = (100, 23.1)
+  qwen_systemctl.return_value = SimpleNamespace(returncode=1, stdout="", stderr="unit reload failed")
   a.repair_unit_hooks(profile=qwen_profile)
   check("an unsuccessful daemon reload leaves the recovery marker for the next attempt", marker.exists())
+  qwen_systemctl.reset_mock()
+  raises("start refuses to launch the cached Quadlet after a failed recovery reload",
+         lambda: a._start(SimpleNamespace(recipe=qwen_id), qwen_catalog, qwen_profile), "Can't reload the recovered model unit")
+  check("a failed recovery reload leaves the marker and never asks systemd to start",
+        marker.exists() and ("start", a.unit_name(qwen_id)) not in [call.args for call in qwen_systemctl.call_args_list])
   qwen_systemctl.return_value = SimpleNamespace(returncode=0, stdout="")
   a.repair_unit_hooks(profile=qwen_profile)
   check("repair recovers an interruption between writing a Quadlet and saving its matching manifest",
-        unit.read_text() == fast_unit and a.load_model(qwen_id)["variant"] == qwen_fast and not marker.exists())
+        "--ubatch-size" not in unit.read_text() and a.load_model(qwen_id)["variant"] == qwen_fallback and not marker.exists())
 
 with patch.object(a, "_nvidia_smi", return_value=["16384"]), patch.object(a, "meminfo", return_value={"MemTotal": 128 * 2**30, "MemAvailable": 100 * 2**30}):
   dgpu_status = a.status_record(dgpu_cat, dgpu_profile)
