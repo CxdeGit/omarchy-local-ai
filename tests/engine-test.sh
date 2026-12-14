@@ -2814,7 +2814,7 @@ with patch.object(a, "free_memory", return_value=(24, 24)):
 with patch.object(a, "free_memory", side_effect=[(10, 10), (24, 24)]), \
      patch.object(a, "check_headroom", side_effect=[a.LocalError("waiting for memory"), (24, 24)]):
   check("Voice rechecks smaller setups when memory opens up during admission",
-        a.admit_voice_variant(voice_recipe, large_voice_variant, profile, gpu, None) == small_voice_variant)
+        a.admit_voice_variant(voice_recipe, large_voice_variant, profile, gpu, None) == (small_voice_variant, (24, 24)))
 with patch.object(a, "load_catalog", return_value=brain_catalog), patch.object(a, "machine_profile", return_value=profile), \
      patch.object(a, "load_model", return_value=None), patch.object(a, "Lock"), \
      patch.object(a, "unit_props", return_value={"ActiveState": "deactivating"}), \
@@ -2825,7 +2825,8 @@ with patch.object(a, "unit_active", return_value=False), patch.object(a, "render
      patch.object(a, "unit_props", side_effect=[{"ActiveState": "inactive"}, {"ActiveState": "active"}]), \
      patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "check_headroom", return_value=(24, 24)), \
      patch.object(a, "peer_free_gib"), patch.object(a, "write_unit_files") as write_voice_unit, patch.object(a, "stop_unit") as stop_voice_unit:
-  voice_manifest = {"recipe_id": "voice-model", "variant": small_voice_variant, "roles": {}, "fileset": "abc"}
+  voice_manifest = {"recipe_id": "voice-model", "recipe": voice_recipe, "variant": small_voice_variant,
+                    "roles": {}, "fileset": "abc"}
   raises("Voice refuses a unit started while admission waited",
          lambda: a.activate(voice_manifest, recipe, runtime, gpu, "", brain_catalog, profile, replace_running=False),
          "already has a live unit")
@@ -2847,6 +2848,28 @@ with patch.object(a, "resolve_model", return_value=dict(voice_manifest, gpu=gpu[
 check("Voice honors a stop immediately before submitting its start job",
       result == 1 and all(call.args[1] == 1_000 for call in stopping.call_args_list)
       and [call.args[0] for call in start_voice_unit.call_args_list] == ["reset-failed"])
+inkling = tomllib.loads((Path(os.environ["ENGINE_ROOT"]) / "recipes/inkling-2-mini-gufo.toml").read_text())
+saved, compact = inkling["variant"]
+inkling_gpu = dict(gpu, memory_gib=88)
+inkling_profile = dict(profile, ram_class=128, ram_gib=125, gpus=[inkling_gpu])
+installed = dict(voice_manifest, recipe=inkling, runtime=runtime, variant=saved, gpu=gpu["family"])
+with patch.object(a, "resolve_model", return_value=installed), patch.object(a, "unit_active", return_value=False), \
+     patch.object(a, "unit_props", return_value={"ActiveState": "inactive"}), patch.object(a, "stop_requested", return_value=False), \
+     patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "repair_unit_hooks"), \
+     patch.object(a, "free_memory", return_value=(60, 50)) as available, patch.object(a, "reclaim_page_cache"), \
+     patch.object(a, "write_status"), patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0)), \
+     patch.object(a, "render_container", side_effect=["compact unit", "saved unit"]) as render, \
+     patch.object(a, "write_unit_files") as write_unit, patch.object(a, "write_atomic") as save, \
+     patch.object(a, "warm_up"), patch.object(a, "ensure_key"):
+  check("Voice starts the installed Inkling with its smaller same-context variant at 60/50 GiB",
+        a._start(voice_reuse, brain_catalog, inkling_profile) == 0 and render.call_args.args[3] == compact)
+  saved_manifest = next(call.args[1] for call in save.call_args_list if call.args[0] == a.model_manifest_path("voice-model"))
+  check("Voice preserves the saved Inkling variant in the manifest", json.loads(saved_manifest)["variant"] == saved)
+  available.return_value = (90, 70)
+  with patch.object(a, "_read", return_value=write_unit.call_args.args[1]):
+    check("The next text start renders the saved Inkling variant again",
+          a._start(SimpleNamespace(recipe="voice-model"), brain_catalog, inkling_profile) == 0
+          and render.call_args.args[3] == saved and write_unit.call_args.args[1] == "saved unit")
 with patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=1)), \
      patch.object(a.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as detach_voice:
   result = a.detach_use("voice-model", SimpleNamespace(for_voice=True, voice_requested_ms=1_000, ctx=None, gpu=None, seed=None), recipe)

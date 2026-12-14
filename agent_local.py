@@ -3564,14 +3564,12 @@ def voice_variant(recipe, variant, profile, gpu, ctx):
 def admit_voice_variant(recipe, variant, profile, gpu, ctx):
   choice = voice_variant(recipe, variant, profile, gpu, ctx)
   try:
-    check_headroom(choice, gpu)
+    return choice, check_headroom(choice, gpu)
   except LocalError:
     ready = voice_variant(recipe, variant, profile, gpu, ctx)
     if ready is choice:
       raise
-    check_headroom(ready, gpu)
-    return ready
-  return choice
+    return ready, check_headroom(ready, gpu)
 
 
 # ---------------------------------------------------------------- ranks on two machines
@@ -4668,7 +4666,7 @@ def cmd_use(argv):
         if load_model(rid) is not None:
           return _start(argparse.Namespace(recipe=rid, voice_requested_ms=args.voice_requested_ms), catalog, profile)
         require_idle_voice_unit(rid)
-        variant = admit_voice_variant(catalog.recipes[rid], variant, profile, gpu, args.ctx)
+        variant, _ = admit_voice_variant(catalog.recipes[rid], variant, profile, gpu, args.ctx)
         require_idle_voice_unit(rid)
         owner = (load_installing(rid) or {}).get("pid")
         if isinstance(owner, int) and owner != os.getpid() and os.path.exists(f"/proc/{owner}"):
@@ -5742,12 +5740,24 @@ def _start(args, catalog, profile):
   requested_ms = voice_requested_ms if voice_requested_ms is not None else started * 1000
   write_status(catalog, profile, {rid: "activating"})
   evict_idle_weights(keep=[rid])
+  variant = manifest["variant"]
   try:
-    if getattr(args, "make_room", False) and make_room(manifest["variant"], gpu, profile, keep=rid):
-      write_status(catalog, profile, {rid: "activating"})
-    before_ram, before_gpu = check_headroom(manifest["variant"], gpu)
+    if voice_requested_ms is not None:
+      variant, (before_ram, before_gpu) = admit_voice_variant(manifest["recipe"], variant, profile, gpu, variant.get("ctx"))
+    else:
+      if getattr(args, "make_room", False) and make_room(variant, gpu, profile, keep=rid):
+        write_status(catalog, profile, {rid: "activating"})
+      before_ram, before_gpu = check_headroom(variant, gpu)
     if manifest.get("image"):
       ensure_image(manifest["image"])
+    voice_setup = "# Running a Voice memory variant\n"
+    if variant != manifest["variant"] or _read(quadlet_path(rid)).startswith(voice_setup):
+      require_idle_voice_unit(rid)
+      container = render_container(rid, manifest["recipe"], manifest["runtime"], variant,
+                                   manifest["roles"], gpu, manifest["fileset"])
+      # Keep the live unit's variant for systemd restarts. The next text start restores the saved setup.
+      write_unit_files(rid, (voice_setup if variant != manifest["variant"] else "") + container)
+    write_pair_setup(dict(manifest, variant=variant))
   except LocalError as error:
     record_error(rid, error.short)
     write_status(catalog, profile)
