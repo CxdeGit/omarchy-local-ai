@@ -1,0 +1,16 @@
+# Voice Lite's language-aware CPU build, kept beside the existing Kokoro pin.
+image = "ghcr.io/omacom/omarchy-local-ai/voice-lite@sha256:90bcbc049080302a8ef692bdf81e5eddfef2a32ae6cb9b2e0e004fa366b7086b"
+tier = "third-party"
+review = "reviews/voice-lite-localized-90bcbc049080.toml"
+api = "voice"
+port = 8086
+command = ["voice-server", "--host", "0.0.0.0", "--port", "8086"]
+health = { probe = ["voice-server", "--health-check", "http://127.0.0.1:8086/health", "--api-key-file", "/tmp/omarchy-local-api-key"] }
+run = { tmpfs = "/tmp" }
+gpus = ["cpu"]
+reserved = ["--host", "--port", "VOICE_API_KEY"]
+
+[inputs]
+model = { arg = "--models" }
+key = { file_arg = "--api-key-file" }
+alias = { arg = "--alias" }
