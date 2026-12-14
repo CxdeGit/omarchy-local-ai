@@ -2703,6 +2703,22 @@ check("best stays the text recommendation, and image models resolve on their own
 rows = {row["id"]: row for row in a.recipe_listing(img_catalog, profile)}
 check("list rows carry their kind and the best of each kind", (rows["picture"]["kind"], rows["model"]["kind"]) == ("image", "text") and rows["picture"]["best"] and rows["model"]["best"]
       and rows["picture"]["available"] and rows["picture"]["context"] is None and rows["picture"]["reason"] == "", repr(rows["picture"]))
+arc_catalog = a.load_catalog()
+arc_full = "qwen4-35b-a3b-llamacpp"
+arc_fallback = "qwen4-35b-a3b-iq3s-64k-llamacpp-arc"
+for ram, size, gpu_ram, expected, ctx in (
+    (31, 32, 23.25, arc_fallback, 65536),
+    (62, 64, 46.5, arc_full, 262144),
+    (62, 64, 24, arc_fallback, 65536),
+):
+  arc_gpu = {"vendor": "intel", "family": "intel-arc-b390", "unified": True,
+             "vram_gib": 0, "memory_gib": gpu_ram, "max_memory_gib": gpu_ram}
+  arc_profile = {"platform": "x86", "ram_gib": ram, "ram_class": size, "gpus": [arc_gpu]}
+  arc_rows = {row["id"]: row["context"] for row in a.recipe_listing(arc_catalog, arc_profile)
+              if row["id"] in (arc_full, arc_fallback) and row["available"]}
+  check(f"Arc B390 offers the fitting Qwen4 build with {ram} GiB RAM and {gpu_ram:g} GiB GPU memory",
+        arc_rows == {expected: ctx}, repr(arc_rows))
+
 # Only one build of each (kind, name) is offered on a machine: the build aimed at a bigger or
 # more specific GPU hides smaller/generic fallbacks when it fits, and the fallback surfaces when
 # it does not.

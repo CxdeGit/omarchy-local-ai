@@ -68,6 +68,7 @@ small files verify by Git blob identity. Destinations cannot collide and roles (
 `dest` lands in, for servers that load a checkpoint directory. Every role but `model` needs the
 runtime input of the same name. Variants require positive memory peaks, and a positive context
 except in image recipes, where `ctx` may be left out.
+A recipe can set `fallback_for = { recipe = "<id>", ctx = <context> }` to be offered only when the named context does not fit on the GPU.
 A variant may add `args` after the recipe's server arguments, for settings sized to its memory such as streams
 and caches; they follow the same rules and may not repeat a flag the server arguments already set.
 

@@ -4,6 +4,7 @@ vendor = "qwen"
 architecture = "moe"
 input = ["text", "image"]
 reasoning_efforts = ["low", "high", "xhigh"]
+fallback_for = { recipe = "qwen4-35b-a3b-llamacpp", ctx = 262144 }
 
 [[hardware]]
 gpu = "intel-arc-b390"

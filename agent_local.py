@@ -1489,6 +1489,15 @@ class Catalog:
     valid = {rid: runtime for rid, runtime in self.runtimes.items() if rid not in invalid}
     for rid, recipe in self.recipes.items():
       errors += validate_recipe(rid, recipe, valid, self.root, invalid)
+      if "fallback_for" in recipe:
+        fallback = recipe["fallback_for"]
+        target_id = fallback.get("recipe") if isinstance(fallback, dict) else None
+        target = self.recipes.get(target_id) if isinstance(target_id, str) and target_id != rid else None
+        variants = target.get("variant") if target else None
+        if (not isinstance(variants, list) or "fallback_for" in target
+            or type(fallback.get("ctx")) is not int or fallback["ctx"] <= 0
+            or not any(isinstance(variant, dict) and variant.get("ctx") == fallback["ctx"] for variant in variants)):
+          errors.append(f"recipes/{rid}.fallback_for: must name a non-fallback recipe and one of its contexts")
     errors += validate_best(self.best, self.recipes)
     return errors
 
@@ -1610,6 +1619,11 @@ def compatibility(catalog, rid, profile, gpu, ctx=None):
   # Whether it works here and whether it fits: measurements decide only what best.toml recommends.
   if not runtime_supports(runtime, gpu):
     return None, f"runtime {recipe.get('runtime')} can't run on {gpu['family']}"
+  if fallback := recipe.get("fallback_for"):
+    target = catalog.recipes[fallback["recipe"]]
+    target_runtime = catalog.runtimes[target["runtime"]]
+    if runtime_supports(target_runtime, gpu) and pick_variant(target, profile, gpu, fallback["ctx"])[0]:
+      return None, f"{fallback['recipe']} fits with {fallback['ctx']} context on {gpu['family']}"
   return pick_variant(recipe, profile, gpu, ctx)
 
 
