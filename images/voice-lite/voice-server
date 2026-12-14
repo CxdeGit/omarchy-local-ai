@@ -165,6 +165,8 @@ def discover_models(models_dir: Path) -> dict[str, list[str]]:
   for voices in sorted(models_dir.rglob("voices.bin")):
     parent = voices.parent
     mdl = parent / "model.onnx"
+    if not mdl.is_file():
+      mdl = parent / "model.int8.onnx"
     tok = parent / "tokens.txt"
     if mdl.is_file() and tok.is_file():
       found["tts"] = [p.relative_to(models_dir).as_posix() for p in (mdl, voices, tok)]

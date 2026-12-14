@@ -211,6 +211,18 @@ def main() -> None:
     assert found["tts"] == ["kokoro/model.onnx", "kokoro/voices.bin", "kokoro/tokens.txt"], found
 
     engine = m.VoiceEngine(models_dir, threads=1, alias="parakeet-kokoro-voice")
+    kokoro = models_dir / "kokoro"
+    fp32 = kokoro / "model.onnx"
+    int8 = kokoro / "model.int8.onnx"
+    int8.write_bytes(fp32.read_bytes())
+    assert m.discover_models(models_dir)["tts"] == found["tts"]
+    fp32.unlink()
+    assert m.discover_models(models_dir)["tts"] == ["kokoro/model.int8.onnx", *found["tts"][1:]]
+    int8_engine = m.VoiceEngine(models_dir, threads=1, alias="parakeet-kokoro-voice")
+    assert int8_engine.tts is not None
+    assert len(int8_engine.tts.synthesize("Hello world.", voice="af_heart")) == 512
+    int8.rename(fp32)
+
     assert engine.vad is not None and engine.turn is not None and engine.tts is not None
     assert engine.vad.score(np.zeros(0, dtype=np.float32)) == (0.0, False)
     # Short 20ms (320-sample) frames buffer until a full 512-sample frame arrives (no zero-padding).
