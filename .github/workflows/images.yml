@@ -153,9 +153,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install podman
-        run: command -v podman || { sudo apt-get update && sudo apt-get install -y podman; }
-
       # A pull request controls the Containerfile, so what it says reaches the shell only through
       # environment variables, and the version only once it is a plain tag.
       - name: Name the image
@@ -177,7 +174,6 @@ jobs:
           fi
           echo "tag=ghcr.io/omacom/omarchy-local-ai/$NAME:$version-$RUN" >> "$GITHUB_OUTPUT"
 
-      # Docker format keeps a Containerfile's SHELL in the image, as the GLM build relies on.
       - name: Build
         env:
           TAG: ${{ steps.name.outputs.tag }}
@@ -187,7 +183,7 @@ jobs:
         run: |
           context="images/$NAME"
           case $NAME in voice-cuda|voice-rocm|voice-danish-cpu) context=images ;; esac
-          podman build --pull --format docker -t "$TAG" -f "images/$NAME/Containerfile" \
+          docker buildx build --pull --load -t "$TAG" -f "images/$NAME/Containerfile" \
             --label org.opencontainers.image.source="$SOURCE" \
             --label org.opencontainers.image.revision="$REVISION" "$context"
 
@@ -195,7 +191,7 @@ jobs:
         env:
           TAG: ${{ steps.name.outputs.tag }}
           CHECK: ${{ matrix.check }}
-        run: podman run --rm --network none --entrypoint sh "$TAG" -c "$CHECK"
+        run: docker run --rm --network none --entrypoint sh "$TAG" -c "$CHECK"
 
       # The Inkling 2 server checks no key, so the image's Caddy is the only thing that does: with a
       # stub in the server's place, it has to refuse no key and a wrong one, pass the right one under
@@ -206,7 +202,7 @@ jobs:
         env:
           TAG: ${{ steps.name.outputs.tag }}
         run: |
-          podman run --rm --network none --entrypoint sh "$TAG" -c '
+          docker run --rm --network none --entrypoint sh "$TAG" -c '
             I2_API_KEY=right CADDY_HOST=127.0.0.1 CADDY_PORT=8080 CADDY_UPSTREAM=127.0.0.1:8081 \
               caddy run --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null &
             caddy respond --listen 127.0.0.1:8081 --body ok 2>/dev/null &
@@ -226,7 +222,7 @@ jobs:
         env:
           TAG: ${{ steps.name.outputs.tag }}
         run: |
-          podman run --rm --network none --entrypoint bash "$TAG" -c '
+          docker run --rm --network none --entrypoint bash "$TAG" -c '
             GUFO_API_KEY=right CADDY_PORT=8080 CADDY_UPSTREAM=127.0.0.1:18080 \
               caddy run --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null &
             caddy respond --listen 127.0.0.1:18080 --body ok 2>/dev/null &
@@ -252,9 +248,9 @@ jobs:
             stable-audio-3-vulkan) server=sa3-server ;;
           esac
           command -v objdump >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils; }
-          container=$(podman create "$TAG")
-          podman cp "$container:/usr/bin/$server" "$RUNNER_TEMP/$server"
-          podman rm "$container"
+          container=$(docker create "$TAG")
+          docker cp "$container:/usr/bin/$server" "$RUNNER_TEMP/$server"
+          docker rm "$container"
           if objdump -d "$RUNNER_TEMP/$server" | grep -q '%zmm'; then
             echo "::error::$server uses AVX-512, which Intel laptops and older AMD machines don't have"
             exit 1
@@ -265,7 +261,7 @@ jobs:
         env:
           TAG: ${{ steps.name.outputs.tag }}
         run: |
-          podman run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+          docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
             -v "$PWD/images/voice-lite/smoke_test.py:/smoke_test.py:ro" \
             --entrypoint sh "$TAG" -ec '
             mkdir -p /tmp/empty-models
@@ -284,7 +280,7 @@ jobs:
         if: matrix.name == 'llamacpp' || matrix.name == 'llamacpp-inkling2' || matrix.name == 'sdcpp' || matrix.name == 'acestep' || matrix.name == 'stable-audio-3-vulkan'
         env:
           TAG: ${{ steps.name.outputs.tag }}
-        run: podman run --rm --network none --entrypoint ls "$TAG" /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/intel_icd.json
+        run: docker run --rm --network none --entrypoint ls "$TAG" /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/intel_icd.json
 
       - name: Publish
         if: github.event_name != 'pull_request'
@@ -295,12 +291,14 @@ jobs:
           NAME: ${{ matrix.name }}
           ARCH: ${{ matrix.arch }}
         run: |
-          echo "$TOKEN" | podman login ghcr.io -u "$ACTOR" --password-stdin
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           if [[ -n $ARCH ]]; then
-            podman push "$TAG" "docker://$TAG-$ARCH"
+            docker tag "$TAG" "$TAG-$ARCH"
+            docker push "$TAG-$ARCH"
           else
-            podman push --digestfile digest "$TAG"
-            image="ghcr.io/omacom/omarchy-local-ai/$NAME@$(cat digest)"
+            docker push "$TAG"
+            digest=$(docker buildx imagetools inspect "$TAG" --format '{{.Manifest.Digest}}')
+            image="ghcr.io/omacom/omarchy-local-ai/$NAME@$digest"
             {
               echo "Published \`$TAG\`. To run it, pin it in its runtime under \`runtimes/\`, then review and measure it:"
               echo
@@ -316,12 +314,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.multiarch) }}
-    runs-on: namespace-profile-linux-amd64-16x32
+    runs-on: namespace-profile-default
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install podman
-        run: command -v podman || { sudo apt-get update && sudo apt-get install -y podman; }
 
       - name: Publish multi-arch manifest
         env:
@@ -337,12 +332,10 @@ jobs:
           done
           [[ $version =~ ^[0-9a-f]{40}$ ]] && version=${version:0:8}
           tag="ghcr.io/omacom/omarchy-local-ai/$NAME:$version-$RUN"
-          echo "$TOKEN" | podman login ghcr.io -u "$ACTOR" --password-stdin
-          podman manifest create "$tag"
-          podman manifest add "$tag" "docker://$tag-amd64"
-          podman manifest add "$tag" "docker://$tag-arm64"
-          podman manifest push --all --digestfile digest "$tag" "docker://$tag"
-          image="ghcr.io/omacom/omarchy-local-ai/$NAME@$(cat digest)"
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker buildx imagetools create -t "$tag" "$tag-amd64" "$tag-arm64"
+          digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
+          image="ghcr.io/omacom/omarchy-local-ai/$NAME@$digest"
           {
             echo "Published multi-arch \`$tag\` (amd64 + arm64). To run it, pin it in its runtime under \`runtimes/\`, then review and measure it:"
             echo
