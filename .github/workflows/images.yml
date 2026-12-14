@@ -53,6 +53,8 @@ jobs:
             [llamacpp]=ubuntu-latest [llamacpp-inkling2]=ubuntu-latest [gufo]=ubuntu-latest [gufo-ds41]=ubuntu-latest [sdcpp]=ubuntu-latest [acestep]=ubuntu-latest [stable-audio-3-vulkan]=ubuntu-latest
             [stable-audio-3]="ubuntu-latest ubuntu-24.04-arm"
             [voice-lite]="ubuntu-latest ubuntu-24.04-arm"
+            [voice-cuda]="ubuntu-latest ubuntu-24.04-arm" [voice-rocm]=ubuntu-latest
+            [voice-danish-cpu]="ubuntu-latest ubuntu-24.04-arm"
             [sdcpp-cuda-x86]=ubuntu-latest [acestep-cuda-x86]=ubuntu-latest [llamacpp-cuda-x86]=ubuntu-latest [basalt-cuda-x86]=ubuntu-latest
             [sdcpp-cuda]=ubuntu-24.04-arm [acestep-cuda]=ubuntu-24.04-arm [stable-audio-3-cuda]=ubuntu-24.04-arm [llamacpp-cuda]=ubuntu-24.04-arm [tensorfold]=ubuntu-24.04-arm
             [tensorfold-dsv41]=ubuntu-24.04-arm [tensorfold-glm53]=ubuntu-24.04-arm [tensorfold-nemotron-bolt]=ubuntu-24.04-arm [llamacpp-hy4]=ubuntu-24.04-arm [inkling2-exl3]=ubuntu-24.04-arm [tensorfold-inkling2]=ubuntu-24.04-arm [tensorfold-inkling2-small]=ubuntu-24.04-arm
@@ -61,6 +63,9 @@ jobs:
             [llamacpp]="llama-server --version" [llamacpp-inkling2]="llama-server --version" [gufo]="gufo --version && command -v serve caddy" [gufo-ds41]="gufo --version && gufo diagnose --section extensions --json | grep -q deepseek41 && command -v serve caddy" [sdcpp]="command -v sd-server" [acestep]="command -v ace-server" [stable-audio-3-vulkan]="command -v sa3-server && sa3-server --help >/dev/null 2>&1"
             [stable-audio-3]="command -v sa3-server && sa3-server --help >/dev/null && python3 -c 'import ai_edge_litert, numpy, sentencepiece' && command -v lame"
             [voice-lite]="command -v voice-server >/dev/null && voice-server --help >/dev/null && python3 -c 'import sherpa_onnx, onnxruntime, numpy' && command -v espeak-ng >/dev/null"
+            [voice-cuda]="voice-server --help && PYTHONPATH=/usr/bin python3 -c 'import onnxruntime, sherpa_onnx, voice_gpu, torch; from transformers import pipeline; assert torch.version.cuda'"
+            [voice-rocm]="voice-server --help && PYTHONPATH=/usr/bin python3 -c 'import onnxruntime, sherpa_onnx, voice_gpu, torch; from transformers import pipeline; assert torch.version.hip'"
+            [voice-danish-cpu]="command -v espeak-ng && voice-server --help && PYTHONPATH=/usr/bin python3 -c 'import voice_cpu, sherpa_onnx; from scipy.signal import resample_poly'"
             [sdcpp-cuda-x86]="command -v sd-server && ! ldd /usr/bin/sd-server | grep 'not found' | grep -qv 'libcuda\.so\.1'" [acestep-cuda-x86]="command -v ace-server && ! ldd /usr/bin/ace-server | grep 'not found' | grep -qv 'libcuda\.so\.1'"
             [llamacpp-cuda-x86]="llama-server --version && ldd /usr/bin/libggml-cuda.so >/dev/null && ! ldd /usr/bin/libggml-cuda.so | grep 'not found' | grep -qv 'libcuda\.so\.1'"
             [basalt-cuda-x86]="basalt --version && command -v basalt-serve basalt-ready && /opt/basalt/.venv/bin/python -c 'import numpy, jinja2, regex, yaml, PIL, pypdf, psutil' && ! ldd /opt/basalt/bin/basalt /opt/basalt/bin/basalt-vision | grep 'not found' | grep -qv 'libcuda\.so\.1'"
@@ -79,6 +84,12 @@ jobs:
               names=$all
             else
               names=$(sed -n 's#^images/\([^/]*\)/.*#\1#p' <<<"$changed" | sort -u)
+              if grep -Eq '^images/voice-lite/(voice-server|voice_gpu\.py|gpu-requirements\.txt)$' <<<"$changed"; then
+                names=$(printf '%s\n' "$names" voice-cuda voice-rocm | sort -u)
+              fi
+              if grep -Eq '^images/voice-lite/(voice-server|voice_cpu\.py)$' <<<"$changed"; then
+                names=$(printf '%s\n' "$names" voice-danish-cpu | sort -u)
+              fi
             fi
           fi
           picked=()
@@ -171,9 +182,11 @@ jobs:
           SOURCE: https://github.com/${{ github.repository }}
           REVISION: ${{ github.sha }}
         run: |
-          podman build --pull --format docker -t "$TAG" \
+          context="images/$NAME"
+          case $NAME in voice-cuda|voice-rocm|voice-danish-cpu) context=images ;; esac
+          podman build --pull --format docker -t "$TAG" -f "images/$NAME/Containerfile" \
             --label org.opencontainers.image.source="$SOURCE" \
-            --label org.opencontainers.image.revision="$REVISION" "images/$NAME"
+            --label org.opencontainers.image.revision="$REVISION" "$context"
 
       - name: Check the server is there
         env:
