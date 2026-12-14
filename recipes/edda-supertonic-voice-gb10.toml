@@ -1,16 +1,16 @@
-name = "Edda + Chatterbox Danish Voice"
+name = "Edda + Supertonic Danish Voice"
 vendor = "omarchy"
 kind = "voice"
 runtime = "voice-cuda-gb10"
 voice_languages = ["da"]
-download_gib = 5.0
+download_gib = 1.8
 
 [server]
-args = ["--stt", "edda", "--tts", "chatterbox", "--tts-language", "da"]
+args = ["--stt", "edda", "--tts", "supertonic", "--tts-language", "da"]
 
 [[hardware]]
 gpu = "nvidia-gb10"
-measured = "measurements/edda-chatterbox-voice-gb10.toml"
+measured = "measurements/edda-supertonic-voice-gb10.toml"
 
 [[artifacts]]
 repo = "onnx-community/silero-vad"
@@ -28,11 +28,22 @@ files = ["added_tokens.json", "config.json", "generation_config.json", "merges.t
 dest = "voice/stt/edda"
 
 [[artifacts]]
-repo = "ResembleAI/chatterbox"
-revision = "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18"
-license = "mit"
-files = ["ve.pt", "s3gen.pt", "t3_mtl23ls_v2.safetensors", "conds.pt", "grapheme_mtl_merged_expanded_v1.json", "README.md"]
-dest = "voice/tts/chatterbox"
+repo = "SayedShaun/supertonic-3-sherpa-onnx-int8"
+revision = "98064b9a8e6bb84217aa2e3c456691114cf8baf3"
+license = "openrail (BigScience Open RAIL-M)"
+files = [
+  "duration_predictor.int8.onnx",
+  "text_encoder.int8.onnx",
+  "vector_estimator.int8.onnx",
+  "vocoder.int8.onnx",
+  "tts.json",
+  "unicode_indexer.bin",
+  "voice.bin",
+  "LICENSE",
+  "LICENSE-CODE-MIT.txt",
+  "README.md",
+]
+dest = "voice/tts/supertonic"
 
 [[artifacts]]
 repo = "pipecat-ai/smart-turn-v3"
@@ -42,5 +53,5 @@ files = ["smart-turn-v3.2-cpu.onnx"]
 dest = "voice/turn"
 
 [[variant]]
-peak_ram_gib = 16
-peak_gpu_gib = 8
+peak_ram_gib = 8
+peak_gpu_gib = 5

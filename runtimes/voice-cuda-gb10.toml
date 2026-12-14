@@ -1,7 +1,7 @@
-# GB10 CUDA build for Edda and Chatterbox Multilingual.
-image = "ghcr.io/omacom/omarchy-local-ai/voice-cuda@sha256:f15ea7708b9371fc6f00fa1271bd70118965d9e288d24e96816f2b209f219efe"
+# GB10 CUDA build for Edda with CPU Supertonic 3 INT8.
+image = "ghcr.io/omacom/omarchy-local-ai/voice-cuda@sha256:539530bee2fa4eadc8760d752614839e55c5a35e190f3fde3617cb8c0132e3dc"
 tier = "third-party"
-review = "reviews/voice-cuda-gb10-f15ea7708b93.toml"
+review = "reviews/voice-cuda-gb10-539530bee2fa.toml"
 api = "voice"
 port = 8086
 command = ["voice-server", "--host", "0.0.0.0", "--port", "8086"]

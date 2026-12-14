@@ -45,7 +45,7 @@ recipes = ["inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
 # Qwen4 reaches its first clause in 0.70 s against Inkling's 2.35 s.
 voice_brains = ["inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
 videos = ["minimax-h3-sdcpp"]
-# Edda uses ROCm. Supertonic renders faster than real time while Chatterbox does not on Strix Halo.
+# Edda uses ROCm. Supertonic 3 INT8 synthesizes Danish on the CPU.
 voice = { da = ["edda-supertonic-voice"] }
 
 # The N1x and the GB10 share these lists (GPU_CLASSES): only memory sets them apart.
@@ -70,7 +70,7 @@ recipes = ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"]
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 videos = ["minimax-h3-sdcpp-cuda"]
 music = ["ace-step-1.5-turbo-acestep-cuda"]
-voice = { da = ["edda-chatterbox-voice"] }
+voice = { da = ["edda-supertonic-voice-gb10"] }
 
 # Two DGX Sparks cabled through their ConnectX-7 ports: the pair's own class, tried before either Spark's own.
 # DeepSeek V4.1 Flash decodes nearly twice as fast as GLM-5.3 Flash, leads it at coding and holds 1M tokens;
@@ -183,9 +183,8 @@ vram_class = 16
 images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
 music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 
-# English uses Parakeet and Kokoro on CPU. Danish uses Whisper Small INT8 on x86_64 and keeps
-# Parakeet as the architecture-independent fallback. Both Danish recipes use Supertonic INT8.
+# English uses Parakeet and Kokoro on CPU. Danish uses Whisper Small INT8 and Supertonic 3 INT8.
 [[class]]
 gpu = "cpu"
 ram_class = 32
-voice = { en = ["parakeet-kokoro-voice"], da = ["whisper-small-da-supertonic-voice", "parakeet-supertonic-voice"] }
+voice = { en = ["parakeet-kokoro-voice"], da = ["whisper-small-da-supertonic-voice"] }
