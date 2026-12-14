@@ -1,0 +1,43 @@
+name = "Inkling 2 Mini"
+runtime = "llamacpp-cuda-keyfile"
+vendor = "thinkingmachines"
+architecture = "moe"
+# Screenshots and photos through the checkpoint's vision tower, loaded via --mmproj.
+input = ["text", "image"]
+
+[[hardware]]
+gpu = "nvidia-gb10"
+measured = "measurements/inkling-2-mini-q4xl-llamacpp-cuda-arm64-gb10.toml"
+
+[[artifacts]]
+repo = "unsloth/Inkling-2-Mini-GGUF"
+revision = "8078d149286eec7193795413b9e0643da6d11fa1"
+license = "apache-2.0"
+files = ["Inkling-2-Mini-UD-Q4_K_XL.gguf", "mmproj-BF16.gguf"]
+model = "Inkling-2-Mini-UD-Q4_K_XL.gguf"
+
+# IncoAI's DFlash2 block-diffusion drafter quantized to Q4_K_M (287 MiB), passed via --model-draft.
+[[artifacts]]
+repo = "na0x2c6/Inkling-2-Mini-DFlash2-GGUF"
+revision = "e12c9c89cf07a2e063a7a95cc753165c662976d1"
+license = "apache-2.0"
+files = ["Inkling-2-Mini-DFlash2-Q4_K_M.gguf"]
+draft = "Inkling-2-Mini-DFlash2-Q4_K_M.gguf"
+
+[[variant]]
+ctx = 65536
+peak_ram_gib = 23
+peak_gpu_gib = 22
+
+# Thinking Machines' generation defaults: temperature 1.0, no top-p or top-k cut.
+[sampling]
+temperature = 1.0
+top_p = 1.0
+top_k = 0
+
+[server]
+args = ["--parallel", "1", "--batch-size", "512", "--ubatch-size", "1024", "--fit", "off",
+        "--flash-attn", "on", "--jinja", "--cache-ram", "0",
+        "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
+        "--spec-type", "draft-dflash2", "--spec-draft-n-max", "7",
+        "--mmproj", "/models/mmproj-BF16.gguf"]

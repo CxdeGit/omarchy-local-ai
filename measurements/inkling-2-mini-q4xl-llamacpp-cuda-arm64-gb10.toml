@@ -1,0 +1,53 @@
+recipe = "inkling-2-mini-q4xl-llamacpp-cuda-arm64"
+measured_at = "2026-12-14"
+image = "ghcr.io/omacom/omarchy-local-ai/llamacpp-cuda@sha256:4698db9b2c3e4bee442af7a4b47eaad9d680307edc2438e3ce2e0454645f1088"
+ctx = 65536
+load_seconds = 19.0
+fileset = "7b4ddf467cba23dc"
+method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed. Physical 128 GB DGX Spark with GNOME running. The 32 GB fit harness used a 4 GiB no-swap cgroup, a 22 GiB sampled CUDA guard and a 23 GiB sampled joint guard for CUDA plus cgroup anonymous and kernel memory. A separate uncached 64,886-token probe reached first token at 79.539 s and decoded at 28.82 tok/s, with 21.51 GiB sampled combined peak. The 387 official voice runs across a clean lease-boundary resume had sampled peaks of 22.51 GiB combined and 20.15 GiB on CUDA. Machine and available-memory fields describe the physical system."
+
+[machine]
+platform = "aarch64-gb10"
+gpu = "nvidia-gb10"
+ram_class = 128
+system = "NVIDIA NVIDIA_DGX_Spark"
+kernel = "7.0.0-1025-nvidia"
+cpu = "Cortex-X925 + Cortex-A725"
+gpu_driver = "580.178.04"
+
+[memory]
+observed_at_load_gib = 21.6
+min_available_during_bench_gib = 94.8
+total_gib = 121.7
+
+[short]
+prompt_tokens = 46
+completion_tokens = 512
+ttft_s = 0.27
+prefill_tok_s = 168.3
+decode_tok_s = 39.1
+total_s = 13.33
+
+[long]
+prompt_tokens = 38587
+completion_tokens = 512
+ttft_s = 40.46
+prefill_tok_s = 953.8
+decode_tok_s = 51.4
+total_s = 50.41
+
+[edit]
+prompt_tokens = 2891
+completion_tokens = 512
+ttft_s = 2.55
+prefill_tok_s = 1135.9
+decode_tok_s = 65.4
+total_s = 10.36
+
+[[artifacts]]
+repo = "unsloth/Inkling-2-Mini-GGUF"
+revision = "8078d149286eec7193795413b9e0643da6d11fa1"
+
+[[artifacts]]
+repo = "na0x2c6/Inkling-2-Mini-DFlash2-GGUF"
+revision = "e12c9c89cf07a2e063a7a95cc753165c662976d1"

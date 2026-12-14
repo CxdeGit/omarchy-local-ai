@@ -42,10 +42,11 @@ recipes = ["qwen3.8-flash-next-tensorfold", "inkling-2-mini-tensorfold"]
 
 # Qwen4's IQ3_S build uses one 64K stream with q8_0 KV and embedded MTP. Sampled model
 # residency peaked at 22.57 GiB on a bounded 128 GB DGX Spark with the desktop running.
+# Inkling 2 Mini follows with a 64K window, Q4_K_XL and DFlash2 under the same 23 GiB model limit.
 [[class]]
 gpu = "nvidia-gb10"
 ram_class = 32
-recipes = ["qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"]
+recipes = ["qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64", "inkling-2-mini-q4xl-llamacpp-cuda-arm64"]
 
 # Inkling 2 Mini leads at 64 GB and fits in 41 GiB with one stream; Qwen4 35B-A3B follows in 36 GiB with the
 # full 262K window. In a blind-judged run of Omarchy's theme, plugin, app and game make tasks on an RTX 5090
