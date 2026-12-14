@@ -4434,28 +4434,47 @@ UNIT_HOOK_RE = re.compile(r'^(Exec(?:StartPre|StartPost|StopPost)=-?)(?:"(?:[^"\
 LEGACY_SESSION_ORDER_RE = re.compile(r'^After=graphical-session\.target\n?', re.M)
 
 
-def repair_unit_hooks(wait=True):
+def variant_start_path(rid):
+  return os.path.join(state_dir(), "variant-starts", rid)
+
+
+def repair_unit_hooks(wait=True, profile=None):
   """Points the hooks of every model unit at this engine and drops legacy session ordering that
   serialized shutdown ahead of the compositor. A running model keeps its unit as it started; the
   repaired unit applies from its next start or stop. Under the lock, so a unit that use, update or
   remove is replacing is never written back; without wait it raises LockBusy rather than waiting.
-  Returns the models changed."""
+  A refresh or start also reconciles a Quadlet left by an interrupted variant change with its
+  manifest before dropping the recovery marker. Returns the models changed."""
   repaired = []
+  recovered = []
   with Lock(wait=wait):
     for rid in known_models():
       path = quadlet_path(rid)
       text = _read(path)
-      if not text:
+      fixed = text
+      marker = variant_start_path(rid)
+      if profile is not None and os.path.isfile(marker):
+        manifest = load_model(rid)
+        try:
+          gpu = choose_gpu(profile, manifest["gpu"])
+          fixed = render_container(rid, manifest["recipe"], manifest["runtime"], manifest["variant"],
+                                   manifest["roles"], gpu, manifest["fileset"])
+        except LocalError:
+          pass
+        else:
+          recovered.append(marker)
+      if not fixed:
         continue
-      fixed = UNIT_HOOK_RE.sub(lambda match: f"{match[1]}{_quote(ENGINE)} {match[2]} ", text)
+      fixed = UNIT_HOOK_RE.sub(lambda match: f"{match[1]}{_quote(ENGINE)} {match[2]} ", fixed)
       fixed = LEGACY_SESSION_ORDER_RE.sub("", fixed)
       if "\nPull=" not in fixed and "\nImage=" in fixed:
         fixed = re.sub(r"(\nImage=[^\n]+\n)", r"\1Pull=never\n", fixed, count=1)
       if fixed != text:
         write_atomic(path, fixed if fixed.endswith("\n") else fixed + "\n")
         repaired.append(rid)
-    if repaired:
-      systemctl("daemon-reload")
+    if (repaired or recovered) and systemctl("daemon-reload").returncode == 0:
+      for marker in recovered:
+        os.unlink(marker)
   return repaired
 
 
@@ -5668,7 +5687,7 @@ def _start(args, catalog, profile):
     return 0
   installed = manifest.copy()
   # Here too, not only at refresh: refresh may be what the old hooks failed to run.
-  repair_unit_hooks()
+  repair_unit_hooks(profile=profile)
   gpu = choose_gpu(profile, manifest["gpu"])
   # Shown as loading from the click on; the memory checks below take seconds.
   clear_error(rid)
@@ -5711,6 +5730,8 @@ def _start(args, catalog, profile):
         previous_unit = handle.read()
     container = render_container(rid, recipe, manifest["runtime"], manifest["variant"], manifest["roles"], gpu, manifest["fileset"])
     if container != previous_unit or manifest["variant"] != installed["variant"]:
+      marker = variant_start_path(rid)
+      write_atomic(marker, "")
       started_successfully = False
       try:
         write_unit_files(rid, container)
@@ -5727,6 +5748,7 @@ def _start(args, catalog, profile):
           write_unit_files(rid, previous_unit)
           save_model(installed, started=False)
           write_status(catalog, profile)
+        os.unlink(marker)
   return _start_unit_from_manifest(manifest, catalog, profile, gpu, started, before_ram, before_gpu)
 
 
@@ -6039,7 +6061,7 @@ def removal_rate():
 
 def _remove_files(rid, setup_image=None):
   write_unit_files(rid, None)
-  for path in (error_path(rid), stop_seconds_path(rid), load_seconds_path(rid)):
+  for path in (error_path(rid), stop_seconds_path(rid), load_seconds_path(rid), variant_start_path(rid)):
     if os.path.exists(path):
       os.unlink(path)
   if _read(os.path.join(state_dir(), "last")) == rid:
@@ -6097,7 +6119,7 @@ def cmd_refresh(argv):
   # Not while a setup, update or removal holds the lock, which can be for a long download: the
   # next refresh or start repairs them.
   with contextlib.suppress(LockBusy):
-    repair_unit_hooks(wait=False)
+    repair_unit_hooks(wait=False, profile=profile)
   link_probe(profile)
   refresh_list_cache(catalog, profile)
   # The updates show first, their download sizes once the registry and Hugging Face have answered.

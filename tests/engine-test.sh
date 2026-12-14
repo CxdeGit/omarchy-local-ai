@@ -600,7 +600,7 @@ with patch.object(a, "free_memory", return_value=(100, 22.5)):
 
 with tempfile.TemporaryDirectory() as model_home, patch.object(a, "home", return_value=model_home), \
      patch.object(a, "unit_active", return_value=False), patch.object(a, "write_status"), \
-     patch.object(a, "repair_unit_hooks"), patch.object(a, "ensure_image"), patch.object(a, "evict_idle_weights"), \
+     patch.object(a, "ensure_image"), patch.object(a, "evict_idle_weights"), \
      patch.object(a, "reclaim_page_cache"), patch.object(a, "warm_up"), patch.object(a, "ensure_key"), \
      patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0, stdout="")) as qwen_systemctl, \
      patch.object(a, "free_memory", return_value=(100, 23.1)) as qwen_memory:
@@ -637,6 +637,25 @@ with tempfile.TemporaryDirectory() as model_home, patch.object(a, "home", return
   a._start(SimpleNamespace(recipe=qwen_id), qwen_catalog, qwen_profile)
   check("the next start returns to the fast batch when it fits",
         a.load_model(qwen_id)["variant"] == qwen_fast and "--ubatch-size" in unit.read_text())
+  qwen_memory.return_value = (100, 22.5)
+  with patch.object(a, "local_held_vram_gib", return_value=0), patch.object(a, "make_room", return_value=False), \
+       patch.object(a, "check_headroom", side_effect=a.LocalError("Not enough memory")) as admission:
+    raises("start --make-room refuses when only the smaller Qwen4 context fits",
+           lambda: a._start(SimpleNamespace(recipe=qwen_id, make_room=True), qwen_catalog, qwen_profile), "Not enough memory")
+  check("start --make-room retains the installed context", admission.call_args.args[0]["ctx"] == qwen_fast["ctx"]
+        and a.load_model(qwen_id)["variant"] == qwen_fast)
+
+  marker = Path(a.variant_start_path(qwen_id))
+  a.write_atomic(marker, "")
+  a.write_unit_files(qwen_id, a.render_container(qwen_id, qwen_recipe, qwen_runtime, qwen_fallback,
+                                                qwen_manifest["roles"], qwen_gpu, qwen_manifest["fileset"]))
+  qwen_systemctl.return_value = SimpleNamespace(returncode=1, stdout="")
+  a.repair_unit_hooks(profile=qwen_profile)
+  check("an unsuccessful daemon reload leaves the recovery marker for the next attempt", marker.exists())
+  qwen_systemctl.return_value = SimpleNamespace(returncode=0, stdout="")
+  a.repair_unit_hooks(profile=qwen_profile)
+  check("repair recovers an interruption between writing a Quadlet and saving its matching manifest",
+        unit.read_text() == fast_unit and a.load_model(qwen_id)["variant"] == qwen_fast and not marker.exists())
 
 with patch.object(a, "_nvidia_smi", return_value=["16384"]), patch.object(a, "meminfo", return_value={"MemTotal": 128 * 2**30, "MemAvailable": 100 * 2**30}):
   dgpu_status = a.status_record(dgpu_cat, dgpu_profile)
