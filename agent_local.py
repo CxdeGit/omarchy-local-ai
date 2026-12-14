@@ -5666,6 +5666,7 @@ def _start(args, catalog, profile):
   if unit_active(rid):
     say(f"{rid} is already running at {endpoint(rid)}")
     return 0
+  installed = manifest.copy()
   # Here too, not only at refresh: refresh may be what the old hooks failed to run.
   repair_unit_hooks()
   gpu = choose_gpu(profile, manifest["gpu"])
@@ -5685,6 +5686,7 @@ def _start(args, catalog, profile):
         variant = roomy_variant(recipe, variant, profile, gpu)
       if variant != manifest["variant"]:
         manifest["variant"] = variant
+        manifest.pop("observed", None)
         if variant == pick_variant(recipe, profile, gpu, variant.get("ctx"))[0]:
           manifest.pop("variant_for_room", None)
         else:
@@ -5708,20 +5710,23 @@ def _start(args, catalog, profile):
       with open(quadlet_path(rid)) as handle:
         previous_unit = handle.read()
     container = render_container(rid, recipe, manifest["runtime"], manifest["variant"], manifest["roles"], gpu, manifest["fileset"])
-    if container != previous_unit:
+    if container != previous_unit or manifest["variant"] != installed["variant"]:
+      started_successfully = False
       try:
         write_unit_files(rid, container)
-        write_status(catalog, profile, {rid: "activating"}, pending={rid: manifest})
+        # The unit can start even if the invoking CLI is killed while it warms up.
+        save_model(manifest, started=False)
+        write_status(catalog, profile, {rid: "activating"})
         result = _start_unit_from_manifest(manifest, catalog, profile, gpu, started, before_ram, before_gpu)
-      except BaseException:
-        if (load_model(rid) or {}).get("variant") != manifest["variant"]:
+        started_successfully = result == 0
+        return result
+      finally:
+        if not started_successfully:
           if unit_active(rid):
             stop_unit(rid)
           write_unit_files(rid, previous_unit)
-        raise
-      if result:
-        write_unit_files(rid, previous_unit)
-      return result
+          save_model(installed, started=False)
+          write_status(catalog, profile)
   return _start_unit_from_manifest(manifest, catalog, profile, gpu, started, before_ram, before_gpu)
 
 

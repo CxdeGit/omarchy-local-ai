@@ -605,11 +605,25 @@ with tempfile.TemporaryDirectory() as model_home, patch.object(a, "home", return
      patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0, stdout="")) as qwen_systemctl, \
      patch.object(a, "free_memory", return_value=(100, 23.1)) as qwen_memory:
   unit = Path(a.quadlet_path(qwen_id))
+  prior_recipe = dict(qwen_installed_recipe, variant=[qwen_fallback, qwen_shorter])
+  prior_manifest = dict(qwen_manifest, recipe=prior_recipe, variant=qwen_fallback)
+  a.save_model(prior_manifest, started=False)
+  qwen_memory.return_value = (100, 23.5)
+  a._start(SimpleNamespace(recipe=qwen_id), qwen_catalog, qwen_profile)
+  check("a setup that predates the faster batch keeps its pinned settings and offers the recipe update",
+        a.load_model(qwen_id)["variant"] == qwen_fallback and "--ubatch-size" not in unit.read_text()
+        and a.pending_update(prior_manifest, qwen_catalog, qwen_profile)["settings"])
+
   a.save_model(qwen_manifest, started=False)
+  qwen_memory.return_value = (100, 23.1)
   fast_unit = a.render_container(qwen_id, qwen_recipe, qwen_runtime, qwen_fast, qwen_manifest["roles"], qwen_gpu, qwen_manifest["fileset"])
   a.write_unit_files(qwen_id, fast_unit)
-  qwen_systemctl.side_effect = lambda command, *args, **kwargs: SimpleNamespace(
-    returncode=int(command == "start"), stdout="", stderr="unit start failed")
+  def fail_start(command, *args, **kwargs):
+    if command == "start":
+      check("the new manifest already matches the Quadlet when systemd is asked to start",
+            a.load_model(qwen_id)["variant"] == qwen_fallback and "--ubatch-size" not in unit.read_text())
+    return SimpleNamespace(returncode=int(command == "start"), stdout="", stderr="unit start failed")
+  qwen_systemctl.side_effect = fail_start
   with patch.object(a, "journal_tail", return_value=""):
     raises("a failed fallback start is reported", lambda: a._start(SimpleNamespace(recipe=qwen_id), qwen_catalog, qwen_profile),
            "unit start failed")
