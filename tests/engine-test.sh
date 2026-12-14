@@ -2707,9 +2707,11 @@ arc_catalog = a.load_catalog_dir(os.environ["ENGINE_ROOT"])
 arc_full = "qwen4-35b-a3b-llamacpp"
 arc_fallback = "qwen4-35b-a3b-iq3s-64k-llamacpp-arc"
 for ram, size, gpu_ram, expected, ctx in (
-    (31, 32, 23.25, arc_fallback, 65536),
+    (30.9, 32, 22.9, arc_full, 131072),
     (62, 64, 46.5, arc_full, 262144),
-    (62, 64, 24, arc_fallback, 65536),
+    (62, 64, 24, arc_full, 131072),
+    (30, 32, 22, arc_full, 131072),
+    (30, 32, 21.99, None, None),
 ):
   arc_gpu = {"vendor": "intel", "family": "intel-arc-b390", "unified": True,
              "vram_gib": 0, "memory_gib": gpu_ram, "max_memory_gib": gpu_ram}
@@ -2717,7 +2719,7 @@ for ram, size, gpu_ram, expected, ctx in (
   arc_rows = {row["id"]: row["context"] for row in a.recipe_listing(arc_catalog, arc_profile)
               if row["id"] in (arc_full, arc_fallback) and row["available"]}
   check(f"Arc B390 offers the fitting Qwen4 build with {ram} GiB RAM and {gpu_ram:g} GiB GPU memory",
-        arc_rows == {expected: ctx}, repr(arc_rows))
+        arc_rows == ({expected: ctx} if expected else {}), repr(arc_rows))
 
 # Only one build of each (kind, name) is offered on a machine: the build aimed at a bigger or
 # more specific GPU hides smaller/generic fallbacks when it fits, and the fallback surfaces when
