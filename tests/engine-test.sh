@@ -2730,7 +2730,7 @@ with patch.object(a, "recipe_installed", side_effect=lambda rid: rid == "model-s
   on_big_installed = {row["id"]: row for row in a.recipe_listing(dedup_catalog, big_prof)}
 check("an already-installed fallback stays listed alongside the stronger build",
       on_big_installed["model-big"]["available"] and on_big_installed["model-small"]["available"], repr(on_big_installed))
-offload_catalog = a.load_catalog()
+offload_catalog = a.load_catalog_dir(os.environ["ENGINE_ROOT"])
 offload_ids = {"inkling-2-mini-llamacpp-cuda-offload", "qwen4-35b-a3b-llamacpp-cuda-offload"}
 offload_gpu = {"vendor": "nvidia", "family": "nvidia-rtx4090", "unified": False,
                "memory_gib": 24, "vram_gib": 24, "vram_class": 24, "compute_cap": "8.9"}
