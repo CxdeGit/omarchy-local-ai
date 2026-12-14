@@ -28,7 +28,8 @@ Every other restriction holds on both machines: read-only root and model mounts,
 capabilities dropped, `NoNewPrivileges`, and only the GPU and `/dev/infiniband`.
 
 The host key is mode 0600 and passed as a Podman secret, never embedded in a unit.
-Runtimes taking a key argument must explicitly opt in and use the engine's Bash
+Runtimes with a `key = { file_arg = "--api-key-file" }` input receive the secret as a 0600 mount at `/tmp/omarchy-local-api-key` and get its path as the argument.
+Runtimes taking the key itself as an argument must explicitly opt in and use the engine's Bash
 substitution inside the container; installation warns that local process listings
 can expose it. Post-start checks require the server to reject an unauthenticated
 request, accept the key and serve the recipe: for an OpenAI runtime (`api = "openai"`, the
@@ -71,8 +72,7 @@ except in image recipes, where `ctx` may be left out.
 A variant may add `args` after the recipe's server arguments, for settings sized to its memory such as streams
 and caches; they follow the same rules and may not repeat a flag the server arguments already set.
 
-Runtime inputs map exactly one argument or environment variable per supported
-standard input (`model`, `draft`, `text_encoder`, `vae`, `ctx`, `alias`, `key`, `temperature`, `top_p`, `top_k`); the model may instead be `{ positional = true }`, placed right after
+Runtime inputs specify one mapping per supported standard input (`model`, `draft`, `text_encoder`, `vae`, `ctx`, `alias`, `key`, `temperature`, `top_p`, `top_k`). They take an argument or environment variable, with `file_arg` also available for the key on a single-node runtime. The model can be `{ positional = true }`, placed right after
 the command for servers that take it bare (`serve <dir>`). Run options support a `devices` list (`render`, `kfd`,
 `cdi-nvidia`), scalar `group_add = "keep-groups"`, scalar `memlock = "unlimited"`,
 numeric `shm_size_gib` greater than zero and at most 16, scalar `tmpfs = "/tmp"` for a writable
