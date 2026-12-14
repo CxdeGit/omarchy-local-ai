@@ -2164,17 +2164,20 @@ def _promote_part(part, record):
   os.replace(part, target)
 
 
-def download(record, progress, cancel=None, *, keep_partial=False):
+def download(record, progress, cancel=None, *, credit=0, reserve_restart=None):
   if cancel and cancel.is_set():
     raise _Cancelled()
   urls = weight_urls(record)
   part = partial_path(record)
   ensure_dir(os.path.dirname(part))
   counted = 0
+  restart_cost = credit
 
   def require_restart_space():
-    if keep_partial:
+    nonlocal restart_cost
+    if reserve_restart and not reserve_restart(restart_cost):
       raise LocalError(f"Could not resume {record['path']}. Free space for a full download and try again")
+    restart_cost = 0
 
   def reset_part():
     nonlocal counted
@@ -2218,8 +2221,11 @@ def download(record, progress, cancel=None, *, keep_partial=False):
       try:
         with _SAFE_OPENER.open(urllib.request.Request(url, headers=headers), timeout=120) as response:
           if offset:
+            valid_range = response.status == 206 and _valid_content_range(response.headers.get("Content-Range"), offset, record["size"])
+            if reserve_restart and not is_last and not valid_range:
+              break
             if response.status == 206:
-              if not _valid_content_range(response.headers.get("Content-Range"), offset, record["size"]):
+              if not valid_range:
                 reset_part()
                 raise OSError(f"Invalid Content-Range {response.headers.get('Content-Range')!r} for offset {offset}")
               mode = "ab"
@@ -2240,6 +2246,9 @@ def download(record, progress, cancel=None, *, keep_partial=False):
             while chunk := response.read(2 * 2**20):
               if cancel and cancel.is_set():
                 raise _Cancelled()
+              if reserve_restart and handle.tell() + len(chunk) > record["size"]:
+                raise OSError(f"Response exceeds the published size of {record['size']} bytes")
+              restart_cost += len(chunk)
               handle.write(chunk)
               progress.add(len(chunk))
               counted += len(chunk)
@@ -2260,6 +2269,8 @@ def download(record, progress, cancel=None, *, keep_partial=False):
         code = error.code
         error.close()
         if code == 416 and os.path.exists(part):
+          if reserve_restart and not is_last:
+            break
           reset_part()
           continue
         if not is_last and code in (403, 404, 410):
@@ -2288,7 +2299,8 @@ def download(record, progress, cancel=None, *, keep_partial=False):
       reset_part()
       last_error = LocalError(f"{record['repo']}/{record['path']} doesn't match its published hash; discarded")
     if not is_last:
-      reset_part()
+      if not reserve_restart:
+        reset_part()
       host = urllib.parse.urlparse(url).hostname or url
       next_host = urllib.parse.urlparse(urls[url_idx + 1]).hostname or urls[url_idx + 1]
       say(f"  mirror {host} failed for {record['path']}, retrying via {next_host}")
@@ -2408,13 +2420,27 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
   if need:
     ensure_dir(data_dir())
     free = shutil.disk_usage(data_dir()).free
+    reserve = 2 * 2**30
     credits = {}
-    if need + 2 * 2**30 > free:
+    if need + reserve > free:
       partials = {partial_path(record): record["size"] for record in missing}
-      credits = {path: saved_weight_bytes(path, size) for path, size in partials.items()}
+      if len(partials) == len(missing):
+        credits = {path: saved_weight_bytes(path, size) for path, size in partials.items()}
     remaining = need - sum(credits.values())
-    if remaining + 2 * 2**30 > free:
+    restart_room = free - remaining - reserve
+    if restart_room < 0:
       raise LocalError(f"Need {gib(remaining):.1f} GiB for downloads plus 2 GiB reserve, {gib(free):.1f} GiB available in {data_dir()}")
+    restart_lock = threading.Lock()
+
+    def reserve_restart(size):
+      # Snapshots can retain discarded blocks, so resets share only the space left over.
+      nonlocal restart_room
+      with restart_lock:
+        if size > restart_room:
+          return False
+        restart_room -= size
+        return True
+
     say(f"Downloading {len(missing)} file(s), {gib(need):.1f} GiB, from Hugging Face")
     progress = progress or Progress()
     progress.grow(need)
@@ -2434,8 +2460,8 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
     first_error = None
     cancelled_externally = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-      # Snapshots can retain a partial's blocks after it is discarded.
-      futures = [pool.submit(download, record, progress, worker_cancel, keep_partial=bool(credits.get(partial_path(record))))
+      futures = [pool.submit(download, record, progress, worker_cancel,
+                             credit=credits.get(partial_path(record), 0), reserve_restart=reserve_restart if credits else None)
                  for record in missing]
       for future in concurrent.futures.as_completed(futures):
         try:
