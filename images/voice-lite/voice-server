@@ -87,6 +87,7 @@ import wave
 
 import numpy as np
 import onnxruntime as ort
+from onnxruntime.capi.onnxruntime_pybind11_state import Fail
 import sherpa_onnx
 
 STT_SAMPLE_RATE = 16000
@@ -463,9 +464,9 @@ class SmartTurnEngine:
 
 
 class KokoroTTSEngine:
-  """Direct ONNX Runtime Kokoro-82M + espeak-ng phonemization (~6x real-time on CPU)."""
+  """Direct ONNX Runtime Kokoro-82M + espeak-ng phonemization."""
 
-  def __init__(self, model_onnx: Path, voices_bin: Path, tokens_txt: Path, threads: int) -> None:
+  def __init__(self, model_onnx: Path, voices_bin: Path, tokens_txt: Path, threads: int, device: str = "cpu") -> None:
     vocab: dict[str, int] = {}
     for line in tokens_txt.read_text(encoding="utf-8").splitlines():
       parts = line.rsplit(" ", 1)
@@ -483,9 +484,27 @@ class KokoroTTSEngine:
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = max(1, min(threads, 4))
     opts.inter_op_num_threads = 1
-    self._session = ort.InferenceSession(
-      str(model_onnx), sess_options=opts, providers=["CPUExecutionProvider"]
-    )
+    self._run_options: ort.RunOptions | None = None
+    providers: list[str | tuple[str, dict[str, str]]] = ["CPUExecutionProvider"]
+    if device == "cuda":
+      ort.preload_dlls(directory="")
+      providers.insert(0, ("CUDAExecutionProvider", {
+        "arena_extend_strategy": "kSameAsRequested",
+        "cudnn_conv_algo_search": "HEURISTIC",
+        "cudnn_conv_use_max_workspace": "0",
+        "gpu_mem_limit": str(1024**3),
+      }))
+      # Clause lengths vary. Release unused CUDA blocks before the next inference.
+      self._run_options = ort.RunOptions()
+      self._run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+    self._model_path = str(model_onnx)
+    self._session_options = opts
+    self._cpu_fallback: ort.InferenceSession | None = None
+    self._session = ort.InferenceSession(self._model_path, sess_options=opts, providers=providers)
+    if device == "cuda":
+      if self._session.get_providers()[0] != "CUDAExecutionProvider":
+        raise RuntimeError("Kokoro CUDA execution provider unavailable")
+      self._session.disable_fallback()
     self._input_names = [inp.name for inp in self._session.get_inputs()]
     self._speaker_map: dict[str, int] = {}
     meta = self._session.get_modelmeta().custom_metadata_map or {}
@@ -539,6 +558,7 @@ class KokoroTTSEngine:
     speed_clamped = max(0.5, min(2.0, float(speed)))
     speed_arr = np.array([speed_clamped], dtype=np.float32)
     chunks: list[bytes] = []
+    session, run_options = self._session, self._run_options
     with self._lock:
       for start in range(0, len(ids), KOKORO_MAX_TOKENS):
         part = ids[start : start + KOKORO_MAX_TOKENS]
@@ -553,8 +573,19 @@ class KokoroTTSEngine:
             feeds[name] = style
           elif "speed" in name:
             feeds[name] = speed_arr
-        audio = self._session.run(None, feeds)[0].reshape(-1)
-        chunks.append(float32_to_pcm_s16(audio))
+        try:
+          audio = session.run(None, feeds, run_options)[0]
+        except Fail as exc:
+          if run_options is None or "BFCArena::AllocateRawInternal" not in str(exc):
+            raise
+          print("voice-server: Kokoro exceeded the CUDA arena for this request, continuing on CPU", file=sys.stderr)
+          if self._cpu_fallback is None:
+            self._cpu_fallback = ort.InferenceSession(
+              self._model_path, sess_options=self._session_options, providers=["CPUExecutionProvider"]
+            )
+          session, run_options = self._cpu_fallback, None
+          audio = session.run(None, feeds)[0]
+        chunks.append(float32_to_pcm_s16(audio.reshape(-1)))
     return b"".join(chunks)
 
 
@@ -591,7 +622,7 @@ class ParakeetSTTEngine:
 
 
 class VoiceEngine:
-  def __init__(self, models_dir: Path, threads: int, alias: str) -> None:
+  def __init__(self, models_dir: Path, threads: int, alias: str, tts_device: str = "cpu") -> None:
     self.threads = threads
     self.alias = alias
     self.models = discover_models(models_dir)
@@ -606,7 +637,7 @@ class VoiceEngine:
       self.stt = ParakeetSTTEngine(enc, dec, join, tok, threads=threads)
     if self.models["tts"]:
       mdl, voices, tok = [models_dir / p for p in self.models["tts"]]
-      self.tts = KokoroTTSEngine(mdl, voices, tok, threads=threads)
+      self.tts = KokoroTTSEngine(mdl, voices, tok, threads=threads, device=tts_device)
     if self.models["vad"]:
       self.vad = SileroVADEngine(models_dir / self.models["vad"][0])
     if self.models["turn"]:
@@ -872,6 +903,7 @@ def main() -> int:
   parser.add_argument("--alias", default="parakeet-kokoro-voice")
   parser.add_argument("--api-key-file", default="")
   parser.add_argument("--threads", type=int, default=0, help="CPU threads (0 = auto)")
+  parser.add_argument("--tts-device", choices=("cpu", "cuda"), default="cpu", help="Kokoro execution device")
   args = parser.parse_args()
 
   if args.health_check is not None:
@@ -889,7 +921,7 @@ def main() -> int:
     return 2
 
   threads = args.threads if args.threads > 0 else detect_threads()
-  engine = VoiceEngine(Path(args.models), threads=threads, alias=args.alias)
+  engine = VoiceEngine(Path(args.models), threads=threads, alias=args.alias, tts_device=args.tts_device)
   print(
     f"voice-server: listening on {args.host}:{args.port} "
     f"(threads={threads}, load={engine.load_seconds}s, models={engine.models})",
