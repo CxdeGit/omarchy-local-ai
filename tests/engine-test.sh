@@ -1978,6 +1978,19 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
   check("setup recovers a completed download interrupted during promotion",
         not opener.called and appeared_blob.read_bytes() == appeared
         and not promotion_marker.exists() and not pending_promotion.exists() and not appeared_part.exists())
+  published = b"a verified blob and its remaining staging link"
+  published_record = dict(cut_record, size=len(published), sha256=hashlib.sha256(published).hexdigest())
+  published_blob = Path(a.blob_path(published_record))
+  published_part = Path(a.partial_path(published_record))
+  published_part.write_bytes(published)
+  os.link(published_part, published_blob)
+  published_marker = Path(a.promotion_marker(str(published_part)))
+  published_marker.touch()
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=0)), patch.object(a._SAFE_OPENER, "open") as opener:
+    a.materialize("published-retry", [published_record], {})
+  check("setup finishes cleanup if the blob was published before interruption",
+        not opener.called and published_blob.read_bytes() == published
+        and not published_marker.exists() and not published_part.exists())
 
   oversized = b"oversized staging fixture"
   oversized_record = dict(cut_record, size=len(oversized), sha256=hashlib.sha256(oversized).hexdigest())

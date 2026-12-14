@@ -2517,11 +2517,17 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
   recovering = set()
   for record in files:
     path = blob_path(record)
-    if path in recovering or os.path.isfile(promotion_marker(partial_path(record))):
+    part = partial_path(record)
+    if path in recovering or os.path.isfile(promotion_marker(part)):
       if path not in recovering:
         # Keep the marker until the destination has the verified bytes.
         with contextlib.suppress(FileNotFoundError):
           os.unlink(os.path.join(os.path.dirname(path), promotion_name(path)))
+        with contextlib.suppress(FileNotFoundError):
+          # If replacement already happened, restore the staging inode's single link.
+          staged = os.lstat(part)
+          if stat.S_ISREG(staged.st_mode) and os.path.samestat(staged, os.lstat(path)):
+            os.unlink(path)
         recovering.add(path)
       missing_blobs.setdefault(path, record)
     elif not os.path.isfile(path):
