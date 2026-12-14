@@ -1996,6 +1996,41 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
            lambda: a.materialize("parallel", parallel, {}), "262,144 bytes remaining plus 2 GiB reserve")
   check("together the two corrupt staging files cannot start two downloads", opener.call_count <= 1)
 
+  dense = os.urandom(2 * step)
+  dense_record = dict(cut_record, size=len(dense), sha256=hashlib.sha256(dense).hexdigest())
+  dense_part = Path(a.partial_path(dense_record))
+  dense_part.write_bytes(dense[:step])
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + step)), \
+       patch.object(a._SAFE_OPENER, "open", return_value=Body(dense)):
+    raises("a restart does not assume the old blocks can be reclaimed",
+           lambda: a.materialize("dense", [dense_record], {}), f"{2 * step:,} bytes remaining")
+  check("a restart refused with an allocated prefix preserves the prefix", dense_part.read_bytes() == dense[:step])
+
+  with a.open_partial(str(dense_part)), patch.object(a._SAFE_OPENER, "open") as opener:
+    raises("a second downloader cannot write while the first holds the staging file",
+           lambda: a.download(dense_record, quiet), "Another download is using")
+    check("an overlapping downloader is rejected before requesting bytes", not opener.called)
+
+  def remove_after_admission(_):
+    dense_part.unlink()
+    return SimpleNamespace(free=reserve + step)
+  with patch.object(a.shutil, "disk_usage", side_effect=remove_after_admission), \
+       patch.object(a._SAFE_OPENER, "open") as opener:
+    raises("a missing prefix after admission cannot trigger an unbudgeted full download",
+           lambda: a.materialize("dense", [dense_record], {}), "changed after the disk check")
+    check("a lost prefix stops setup before the first request", not opener.called)
+
+  excess_sizes = []
+  class OversizedBody(Body):
+    def read(self, length):
+      if self.tell():
+        excess_sizes.append(dense_part.stat().st_size)
+      return super().read(length)
+  oversized_response = dense + bytes(2**20)
+  with patch.object(a._SAFE_OPENER, "open", side_effect=lambda *args, **kwargs: OversizedBody(oversized_response)):
+    raises("oversized responses are rejected", lambda: a.download(dense_record, quiet), "Oversized read")
+  check("an oversized response never writes outside its record's byte budget", not excess_sizes)
+
 # Pre-sizing the runtime image reserves its download and unpack share upfront, skipped
 # layers don't spike download speed, and unpacking advances the bar without faking speed.
 planned = a.Progress()

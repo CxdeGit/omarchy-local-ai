@@ -2035,13 +2035,23 @@ def partial_info(part, fd=None):
   return info
 
 
+@contextlib.contextmanager
 def open_partial(part, create=False):
   flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
   try:
     fd = os.open(part, flags | (os.O_CREAT if create else 0), 0o600)
   except OSError as error:
     raise LocalError(f"Can't open staging file {part}: {error.strerror}") from error
-  return os.fdopen(fd, "r+b")
+  with os.fdopen(fd, "r+b") as handle:
+    opened = partial_info(part, fd)
+    try:
+      fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+      raise LocalError(f"Another download is using the staging file {part}. Retry the setup.") from error
+    named = partial_info(part)
+    if named is None or not os.path.samestat(opened, named):
+      raise LocalError(f"Can't resume download: staging file {part} changed. Retry the setup.")
+    yield handle
 
 
 class DownloadSpace:
@@ -2050,7 +2060,7 @@ class DownloadSpace:
   def __init__(self, records):
     self.lock = threading.Lock()
     self.remaining = 0
-    self.restart_cost = {}
+    self.saved = {}
     for record in records:
       size = record["size"]
       part = partial_path(record)
@@ -2063,7 +2073,7 @@ class DownloadSpace:
             info = None
       saved = info.st_size if info is not None else 0
       self.remaining += size - saved
-      self.restart_cost[part] = max(0, saved - info.st_blocks * 512) if saved else 0
+      self.saved[part] = info if saved else None
     self.free = shutil.disk_usage(data_dir()).free
     if self.remaining:
       self.check(self.remaining)
@@ -2074,14 +2084,19 @@ class DownloadSpace:
       raise LocalError(f"Need {required:,} bytes free for downloads ({remaining:,} bytes remaining plus 2 GiB reserve), "
                        f"{self.free:,} bytes available in {data_dir()}")
 
+  def check_staging(self, part, opened):
+    saved = self.saved[part]
+    if saved is not None and (not os.path.samestat(saved, opened) or saved.st_size != opened.st_size):
+      raise LocalError(f"Can't resume download: staging file {part} changed after the disk check. Retry the setup.")
+
   def restart(self, part):
     with self.lock:
-      # The initial estimate already covers bytes fetched during this setup.
-      # Replacing an old prefix costs extra only for its unallocated bytes.
-      remaining = self.remaining + self.restart_cost[part]
+      saved = self.saved[part]
+      # A snapshot or reflink can keep the old prefix's blocks on disk.
+      remaining = self.remaining + (saved.st_size if saved is not None else 0)
       self.check(remaining)
       self.remaining = remaining
-      self.restart_cost[part] = 0
+      self.saved[part] = None
 
 
 def _hasher(record):
@@ -2253,11 +2268,14 @@ def download(record, progress, cancel=None, space=None):
 
 def _download_part(record, progress, cancel, part, handle, space):
   counted = 0
-  part_size = partial_info(part, handle.fileno()).st_size
+  info = partial_info(part, handle.fileno())
+  if space is not None:
+    space.check_staging(part, info)
+  part_size = info.st_size
 
   def reset_part():
     nonlocal counted
-    if space:
+    if space is not None:
       space.restart(part)
     handle.seek(0)
     handle.truncate()
@@ -2312,10 +2330,15 @@ def _download_part(record, progress, cancel, part, handle, space):
             if response.status != 200:
               raise OSError(f"Unexpected HTTP {response.status} for full download")
           handle.seek(offset)
+          got = offset
           try:
             while chunk := response.read(2 * 2**20):
               if cancel and cancel.is_set():
                 raise _Cancelled()
+              got += len(chunk)
+              if got > record["size"]:
+                reset_part()
+                raise OSError(f"Oversized read ({got} of {record['size']} bytes)")
               handle.write(chunk)
               progress.add(len(chunk))
               counted += len(chunk)
