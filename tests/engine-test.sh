@@ -3134,14 +3134,17 @@ with patch.object(a, "resolve_remote", return_value=image_remote):
 with patch.object(a, "load_remotes", return_value={"spark": {"host": "spark"}}), patch.object(a, "load_network", return_value={"hosts": {}, "models": {"spark/picture": image_remote}}):
   check("nor is it one of pi's providers", a.remote_targets() == [])
 
-# sd-server lists no recipe id: it's ready when its model status, asked with the key, says so.
+# sd-server checks the status of the startup model, which newer builds load on demand.
 status_url = f"http://127.0.0.1:{a.port_for('picture')}/sdcpp/v1/models/status"
 with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"state": "ready", "model": "sd-cpp-local"}')]) as http:
   a.post_start_checks("picture", "test-key", sd_rt)
 check("an sd-server is checked by its model status, without and then with the key",
       [call.args for call in http.call_args_list] == [(status_url,), (status_url, "test-key")], repr(http.call_args_list))
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"state": "configured", "origin": "command_line"}')]):
+  a.post_start_checks("picture", "test-key", sd_rt)
 for name, answers, message in (("that answers without the key", [(200, b'{"state": "ready"}')], "doesn't enforce its key"),
                                ("whose model isn't ready", [(401, b""), (200, b'{"state": "loading"}')], "loading, not ready"),
+                               ("without the startup model", [(401, b""), (200, b'{"state": "configured"}')], "configured, not ready"),
                                ("that answers no status", [(401, b""), (200, b"not json")], "unknown state")):
   with patch.object(a, "http_status", side_effect=answers):
     raises(f"an sd-server {name} is refused", lambda: a.post_start_checks("picture", "test-key", sd_rt), message)

@@ -34,7 +34,7 @@ substitution inside the container; installation warns that local process listing
 can expose it. Post-start checks require the server to reject an unauthenticated
 request, accept the key and serve the recipe: for an OpenAI runtime (`api = "openai"`, the
 default) `/v1/models` advertises the recipe ID; for stable-diffusion.cpp's sd-server
-(`api = "sdcpp"`), which lists no recipe ID, `/sdcpp/v1/models/status` reports `state: "ready"`;
+(`api = "sdcpp"`), which lists no recipe ID, `/sdcpp/v1/models/status` reports `state: "ready"` or `state: "configured"` with `origin: "command_line"` on builds that load the startup model on demand;
 for acestep.cpp's ace-server (`api = "acestep"`), which loads a model only when asked for a
 song, `/props` lists every model a song takes; for Stable Audio 3's sa3-server (`api = "sa3"`),
 `/props` likewise lists its DiT, decoder, text encoder and tokenizer; for voice servers

@@ -33,13 +33,13 @@ vae = "vae/minimax_h3_video_vae_fp16.safetensors"
 audio_vae = "vae/minimax_h3_audio_vae_fp32.safetensors"
 lora = "loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
 
-# The 56-frame run peaked at 21.1 GiB.
+# The 56-frame run on the pinned image peaked at 18.5 GiB.
 [[variant]]
 peak_ram_gib = 8
 peak_gpu_gib = 21.3
 args = ["--mmap", "--max-vram", "18"]
 
-# The longest measured clip decoded to 73 frames at 24 fps with 21.7 GiB free VRAM.
+# The longest measured request decoded to 73 frames at 24 fps.
 [video]
 fps = 24
 max_seconds = 3
