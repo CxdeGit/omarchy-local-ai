@@ -1959,12 +1959,13 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
   appeared_record = dict(cut_record, size=len(appeared), sha256=hashlib.sha256(appeared).hexdigest())
   appeared_blob = Path(a.blob_path(appeared_record))
   def publish_first(request, timeout=None):
-    appeared_blob.write_bytes(appeared)
+    appeared_blob.write_bytes(b"another fixture")
     return Body(appeared)
-  with patch.object(a._SAFE_OPENER, "open", publish_first):
-    raises("a concurrent publication gives a setup error instead of a traceback",
-           lambda: a.download(appeared_record, quiet), "A blob appeared")
-  check("the concurrent blob is left available for the retry", appeared_blob.read_bytes() == appeared)
+  with patch.object(a, "data_dir", return_value=os.path.relpath(a.data_dir())), \
+       patch.object(a._SAFE_OPENER, "open", publish_first):
+    a.download(appeared_record, quiet)
+  check("promotion replaces a concurrently published path with verified bytes and cleans staging",
+        appeared_blob.read_bytes() == appeared and not Path(a.partial_path(appeared_record)).exists())
 
   oversized = b"oversized staging fixture"
   oversized_record = dict(cut_record, size=len(oversized), sha256=hashlib.sha256(oversized).hexdigest())

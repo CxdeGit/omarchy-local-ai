@@ -2221,10 +2221,20 @@ def _promote_part(part, handle, record):
   try:
     os.fchmod(fd, 0o644)
     # With a directory fd, linkat follows the proc fd link to the inode just hashed.
+    source = f"/proc/self/fd/{fd}"
+    name = os.path.basename(target)
     try:
-      os.link(f"/proc/self/fd/{fd}", os.path.basename(target), dst_dir_fd=directory, follow_symlinks=True)
-    except FileExistsError as error:
-      raise LocalError(f"A blob appeared while downloading {record['path']}. Retry the setup.") from error
+      os.link(source, name, dst_dir_fd=directory, follow_symlinks=True)
+    except FileExistsError:
+      verified = f".promote-{os.urandom(12).hex()}"
+      os.link(source, verified, dst_dir_fd=directory, follow_symlinks=True)
+      try:
+        os.replace(verified, name, src_dir_fd=directory, dst_dir_fd=directory)
+      finally:
+        with contextlib.suppress(FileNotFoundError):
+          os.unlink(verified, dir_fd=directory)
+  except OSError as error:
+    raise LocalError(f"Can't install the verified blob for {record['path']}: {error.strerror}") from error
   finally:
     os.close(directory)
   with contextlib.suppress(FileNotFoundError):
