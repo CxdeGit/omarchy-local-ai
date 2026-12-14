@@ -2261,6 +2261,31 @@
         "size": 337420928
       }
     ],
+    "Systran/faster-whisper-small@536b0662742c02347bc0e980a01041f333bce120": [
+      {
+        "git_oid": "e5047537059bd8f182d9ca64c470201585015187",
+        "path": "config.json",
+        "sha256": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
+        "size": 2370
+      },
+      {
+        "path": "model.bin",
+        "sha256": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
+        "size": 483546902
+      },
+      {
+        "git_oid": "7818adb6de9fa3064d3ff81226fdd675be1f6344",
+        "path": "tokenizer.json",
+        "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+        "size": 2203239
+      },
+      {
+        "git_oid": "c9074644d9d1205686f16d411564729461324b75",
+        "path": "vocabulary.txt",
+        "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+        "size": 459861
+      }
+    ],
     "TensorFold/Qwen3.8-27B-MLX-4bit@22d8d538154e0e5b6f8dcb1fcc74a60a0798104c": [
       {
         "git_oid": "c0c686f9c38d70d179fb7b5f5aa7530bc913dda3",
@@ -2500,6 +2525,25 @@
         "path": "vocab.json",
         "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003",
         "size": 6722759
+      }
+    ],
+    "Thorsten-Voice/Piper-Thorsten-CC0@9beb8542b91ec176ad58adbf9f6085f96b6caa17": [
+      {
+        "git_oid": "a1f7a27cb4c8357e131750418cce465fce42d5bd",
+        "path": "README.md",
+        "sha256": "50f1a7cb33ae85906abc8af7d2962bd96bb6e50c21fdd40811bbf5102b2bca7b",
+        "size": 8124
+      },
+      {
+        "path": "onnx/de_DE-thorsten_cc0-medium.onnx",
+        "sha256": "3fb6d89734bba7b995e398955722a1aae8ccd237bf64ed67f5256f79300fb62f",
+        "size": 63516051
+      },
+      {
+        "git_oid": "f87d9b19334436e755274ba86081035898478f3b",
+        "path": "onnx/de_DE-thorsten_cc0-medium.onnx.json",
+        "sha256": "d5909431612ff35daa899ed89c26fffa0de037a64559a9e4aecd80c7fddb9c41",
+        "size": 5033
       }
     ],
     "csukuangfj/kokoro-multi-lang-v1_0@f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b": [
@@ -3289,11 +3333,165 @@
         "size": 2243022
       }
     ],
+    "openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9": [
+      {
+        "git_oid": "1b33526d33aaa60d79f78ae8651dae50b730185a",
+        "path": "added_tokens.json",
+        "sha256": "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0",
+        "size": 34648
+      },
+      {
+        "git_oid": "ad2f44ff1ed66e12765b2392dc041469db91a462",
+        "path": "config.json",
+        "sha256": "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a",
+        "size": 1256
+      },
+      {
+        "git_oid": "cbe752958dc3e4671b0e0220aa1c545423a6d5f5",
+        "path": "generation_config.json",
+        "sha256": "cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c",
+        "size": 3772
+      },
+      {
+        "git_oid": "6038932a2a1f09a66991b1c2adae0d14066fa29e",
+        "path": "merges.txt",
+        "sha256": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+        "size": 493869
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+        "size": 1617824864
+      },
+      {
+        "git_oid": "dd6ae819ad738ac1a546e9f9282ef325c33b9ea0",
+        "path": "normalizer.json",
+        "sha256": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+        "size": 52666
+      },
+      {
+        "git_oid": "931c77a740890c46365c7ae0c9d350ba3cca908f",
+        "path": "preprocessor_config.json",
+        "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+        "size": 340
+      },
+      {
+        "git_oid": "312bc106291bb51bf2cc1648df070bef963a0639",
+        "path": "special_tokens_map.json",
+        "sha256": "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74",
+        "size": 2186
+      },
+      {
+        "git_oid": "17456db595adc78a973f97d69d8cb50bc87c0b1c",
+        "path": "tokenizer.json",
+        "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+        "size": 2710337
+      },
+      {
+        "git_oid": "06ffdc8308eae6bb7bd1fdd81e94b0a881a539ab",
+        "path": "tokenizer_config.json",
+        "sha256": "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389",
+        "size": 282843
+      },
+      {
+        "git_oid": "0f3456460629e21d559c6daa23ab6ce3644e8271",
+        "path": "vocab.json",
+        "sha256": "e2aa043ef015641d363d8288e7c241c85e36a5c761fb303598e0710233344387",
+        "size": 1036558
+      }
+    ],
     "pipecat-ai/smart-turn-v3@f766f81d3cfdf7737ac64aad813d91bbfd56bf93": [
       {
         "path": "smart-turn-v3.2-cpu.onnx",
         "sha256": "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
         "size": 8679182
+      }
+    ],
+    "rhasspy/piper-voices@58a8b9408e89ae616f72cdef2df05ebce43aa58d": [
+      {
+        "git_oid": "365f194c4a17d53638b251a5c17e4134ff5a465d",
+        "path": "nl/nl_NL/alex/medium/MODEL_CARD",
+        "sha256": "07138cae7ed81849738f51254f648438f2f3e00bf3133d3b3024de2d04140bdb",
+        "size": 420
+      },
+      {
+        "path": "nl/nl_NL/alex/medium/nl_NL-alex-medium.onnx",
+        "sha256": "758fa64ec461545972fc3e509511b48849c6f3f5c821ad55c71d9741d4352bdc",
+        "size": 63221984
+      },
+      {
+        "git_oid": "3af80140a3e6999db9bafa3681cb5da399a29818",
+        "path": "nl/nl_NL/alex/medium/nl_NL-alex-medium.onnx.json",
+        "sha256": "01eb08f80975aa4643c267abed81e6289463bad77be7b5a96d1773385586519b",
+        "size": 6289
+      },
+      {
+        "git_oid": "8fb89c878bb39030b24751547b026298650ef6e7",
+        "path": "no/no_NO/talesyntese/medium/MODEL_CARD",
+        "sha256": "d728ecea4943d315ee7e4cd5de00f425a40b79c691e01f72062f4c9ebaaa8bb6",
+        "size": 453
+      },
+      {
+        "path": "no/no_NO/talesyntese/medium/no_NO-talesyntese-medium.onnx",
+        "sha256": "f5f33d4e2a67cbef7cc5bab6d4b773a815e6a5cb02438509ea9b7493696f539f",
+        "size": 63221984
+      },
+      {
+        "git_oid": "8a42b2c729cbb9a7f2cfd03d82b946ab8f96e4a2",
+        "path": "no/no_NO/talesyntese/medium/no_NO-talesyntese-medium.onnx.json",
+        "sha256": "373bcab7364e99f8ab9d4ffc79dfb7599171000e62c010d4354a3268bd2d404c",
+        "size": 6256
+      },
+      {
+        "git_oid": "96486aca9bb0f16924b3c8a015bfc62c338ceeb9",
+        "path": "pl/pl_PL/darkman/medium/MODEL_CARD",
+        "sha256": "a2c89d3059a830d47fb0159973088c02ae3a4c7e56235a3abe63b9507340bdab",
+        "size": 419
+      },
+      {
+        "path": "pl/pl_PL/darkman/medium/pl_PL-darkman-medium.onnx",
+        "sha256": "cf757ee307e3a7c23d5d8f69934deab51683d01c1c6be376d3e13146020f1530",
+        "size": 63221984
+      },
+      {
+        "git_oid": "ffd3339ae0c9367a06544968c1b3a27d6df2fd0f",
+        "path": "pl/pl_PL/darkman/medium/pl_PL-darkman-medium.onnx.json",
+        "sha256": "1208a7d257daba8d0a421e9f55ec8210db009d785cd4f7e0b0c9936b3168f1a0",
+        "size": 6133
+      },
+      {
+        "git_oid": "42f450c25096aca6137549b29637ff033af6ed08",
+        "path": "pt/pt_BR/cadu/medium/MODEL_CARD",
+        "sha256": "ccd97b4369f50e6fba3a4fb730643ef2675f87b43c5d22298404c58f8204a375",
+        "size": 420
+      },
+      {
+        "path": "pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx",
+        "sha256": "d5a662e3f606d5a49dd29ba9ce90c304ae45dd9543f8b0c773bcb0de282499de",
+        "size": 63221984
+      },
+      {
+        "git_oid": "c73606251d490ee14e70b394c92bb7ef5812353d",
+        "path": "pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx.json",
+        "sha256": "28c27ae86debf5e304176c5be533bbb3a483e456f42272eeb7dbfede48dae741",
+        "size": 6256
+      },
+      {
+        "git_oid": "2ccd0d637630294f1b09c96cb0df727ad785169d",
+        "path": "sv/sv_SE/nst/medium/MODEL_CARD",
+        "sha256": "c85d3e26e47d93e9d9b8572d3c89537c3f8ff212595cb9a3fbd2e07c19432317",
+        "size": 306
+      },
+      {
+        "path": "sv/sv_SE/nst/medium/sv_SE-nst-medium.onnx",
+        "sha256": "df011f56825a59dd1efc080c38a65a1ef70407e60f63050e9246f43a3d7e471e",
+        "size": 63104526
+      },
+      {
+        "git_oid": "9766b9769436046a610a505fda925032e12a66b3",
+        "path": "sv/sv_SE/nst/medium/sv_SE-nst-medium.onnx.json",
+        "sha256": "d45dd74cbb4eca58694bf04a97e243044092476f28a55ae26424f0653086980a",
+        "size": 4157
       }
     ],
     "stabilityai/stable-audio-3-optimized@30cb2644da54bfa63275d1bc7f1fa67fc718680f": [

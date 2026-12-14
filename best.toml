@@ -83,7 +83,7 @@ voice_brains = []
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 videos = ["minimax-h3-sdcpp-cuda"]
 music = ["ace-step-1.5-turbo-acestep-cuda"]
-voice = { da = ["edda-supertonic-voice-gb10"] }
+voice = { da = ["edda-supertonic-voice-gb10"], de = ["whisper-turbo-piper-de-cuda-voice"], ja = ["whisper-turbo-ja-cuda-recognition"] }
 
 # Two DGX Sparks cabled through their ConnectX-7 ports: the pair's own class, tried before either Spark's own.
 # DeepSeek V4.1 Flash decodes nearly twice as fast as GLM-5.3 Flash, leads it at coding and holds 1M tokens;
@@ -183,6 +183,17 @@ vram_class = 24
 images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
 videos = ["minimax-h3-sdcpp-cuda-x86-bounded"]
 music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
+[class.voice]
+de = ["whisper-turbo-piper-de-cuda-voice"]
+es-MX = ["whisper-turbo-es-mx-cuda-voice"]
+fr = ["whisper-turbo-fr-cuda-voice"]
+ja = ["whisper-turbo-ja-cuda-recognition"]
+ko = ["whisper-turbo-ko-cuda-recognition"]
+nl = ["whisper-turbo-nl-cuda-voice"]
+no = ["whisper-turbo-no-cuda-voice"]
+pl = ["whisper-turbo-pl-cuda-voice"]
+pt-BR = ["whisper-turbo-pt-br-cuda-voice"]
+sv = ["whisper-turbo-sv-cuda-voice"]
 
 # On an RTX 5060 Ti (16 GB VRAM, also driving the desktop), FLUX.2 Klein 4B (10.7 GiB, 4.4 s an image)
 # and ACE-Step 1.5 Turbo (6.6 GiB, a 180 s song in 26 s) via CUDA. Z-Image Turbo peaks at 13.4 GiB, more
@@ -200,4 +211,9 @@ music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 [[class]]
 gpu = "cpu"
 ram_class = 32
-voice = { en = ["parakeet-kokoro-voice"], da = ["whisper-small-da-supertonic-voice"] }
+[class.voice]
+en = ["parakeet-kokoro-voice"]
+da = ["whisper-small-da-supertonic-voice"]
+de = ["parakeet-piper-de-voice"]
+es = ["parakeet-es-cpu-voice"]
+ja = ["whisper-small-ja-recognition"]

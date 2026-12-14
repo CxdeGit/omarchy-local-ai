@@ -1,0 +1,15 @@
+image = "ghcr.io/omacom/omarchy-local-ai/voice-danish-cpu@sha256:6e4fed94a1b3cefd0818cc6287fe5de93037a054145785cfbdc5b767e2d4f7d2"
+publisher = "Omacom"
+reviewer = "GPT-6 in Codex"
+date = "2026-12-14"
+version = "voice-danish-cpu-2"
+source = "https://github.com/omacom/omarchy-local-ai/tree/544133ad29b46bba87331cd97739e0564a594d9d/images/voice-danish-cpu"
+license_url = "https://raw.githubusercontent.com/omacom/omarchy-local-ai/544133ad29b46bba87331cd97739e0564a594d9d/LICENSE"
+license_sha256 = "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2"
+checked = [
+  "Voice uses MIT. Parakeet TDT v3 uses CC BY 4.0. Piper 1.9.1 uses GPL-3.0, and the German Thorsten checkpoint and recordings use CC0.",
+  "CI published this native multi-architecture digest in https://github.com/omacom/omarchy-local-ai/actions/runs/49361032387. The exact x86 image ran on Panther Lake and on an Omarchy worker.",
+  "A read-only root and internal network blocked outbound TCP. Missing and wrong keys returned 401, the mounted key returned 200, and the key was absent from PID 1's environment. The tracked process exited with status 0 after SIGTERM.",
+  "Parakeet and Piper both ran on CPU. All 24 complete German replies on Panther Lake passed VoxLingua107.",
+  "MIT-licensed Whisper Small INT8 ran on Panther Lake. Its Japanese recognition endpoint advertised no TTS and returned 503 for synthesis.",
+]

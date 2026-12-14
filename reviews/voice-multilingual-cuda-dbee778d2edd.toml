@@ -1,0 +1,16 @@
+image = "ghcr.io/omacom/omarchy-local-ai/voice-cuda@sha256:dbee778d2edd9dd57c06d5b10a57db813c418bce1d7237409a1afe11a6d2f530"
+publisher = "Omacom"
+reviewer = "GPT-6 in Codex"
+date = "2026-12-14"
+version = "voice-cuda-3"
+source = "https://github.com/omacom/omarchy-local-ai/tree/544133ad29b46bba87331cd97739e0564a594d9d/images/voice-cuda"
+license_url = "https://raw.githubusercontent.com/omacom/omarchy-local-ai/544133ad29b46bba87331cd97739e0564a594d9d/LICENSE"
+license_sha256 = "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2"
+checked = [
+  "Voice and Whisper Turbo use the MIT license. Piper 1.9.1 is GPL-3.0. Thorsten CC0 weights and the single-donor recordings use CC0. PyTorch and NVIDIA wheel notices are included. NVIDIA CUDA redistributables use the CUDA SDK EULA at https://docs.nvidia.com/cuda/eula/index.html.",
+  "Kokoro code and weights use Apache 2.0. The Kokoro card attributes the French SIWIS preset to CC BY 4.0 audio and identifies the model's training audio as permissive or non-copyrighted, including the Spanish preset. See https://huggingface.co/hexgrad/Kokoro-82M/blob/f3ff3571791e39611d31c381e3a41a3af07b4987/README.md.",
+  "The pinned Piper model cards report CC0 recordings and the CC0 rdh base for Alex, Cadu, Darkman and Talesyntese. KBLab trained Swedish NST from scratch on CC0 recordings. All five passed complete-reply VoxLingua107 and round-trip checks on the RTX 4090.",
+  "CI published this multi-architecture digest in https://github.com/omacom/omarchy-local-ai/actions/runs/49361032387. Acceptance used the exact digest on an x86 RTX 4090 and an aarch64 GB10.",
+  "The read-only root and internal network blocked outbound TCP. Missing and wrong keys returned 401, the mounted key returned 200, and the key was absent from PID 1's environment. SIGTERM stopped the recorded container processes with status 0.",
+  "Whisper Turbo used CUDA. Thorsten used CPU synthesis and all 24 full German replies on each machine passed VoxLingua107. The 24 full Mexican Spanish replies and 24 French replies passed on the RTX 4090. The Japanese recognition endpoint advertised no TTS and returned 503 for synthesis on both machines.",
+]
