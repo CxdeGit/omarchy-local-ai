@@ -3,7 +3,7 @@ ARG BUILD=voice-danish-cpu-1
 FROM ${BASE}
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libgomp1 \
+ && apt-get install -y --no-install-recommends libgomp1 espeak-ng \
  && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir ctranslate2==4.9.3 faster-whisper==1.2.1 \
