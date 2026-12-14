@@ -86,9 +86,6 @@ jobs:
               names=$all
             else
               names=$(sed -n 's#^images/\([^/]*\)/.*#\1#p' <<<"$changed" | sort -u)
-              if grep -Eq '^images/voice-lite/(Containerfile|voice-server|requirements-cuda\.txt)$' <<<"$changed"; then
-                names=$(printf '%s\n' "$names" voice-lite-kokoro-cuda | sort -u)
-              fi
               if grep -Eq '^images/voice-lite/(voice-server|voice_gpu\.py|gpu-requirements\.txt)$' <<<"$changed"; then
                 names=$(printf '%s\n' "$names" voice-cuda voice-rocm | sort -u)
               fi
@@ -97,6 +94,12 @@ jobs:
               fi
             fi
           fi
+
+          if [[ $EVENT != "workflow_dispatch" ]] &&
+             grep -Eq '^images/voice-lite/(Containerfile|voice-server|requirements-cuda\.txt)$' <<<"$changed"; then
+            names=$(printf '%s\n' "$names" voice-lite-kokoro-cuda | sort -u)
+          fi
+
           picked=()
           for name in $names; do
             directory=$name

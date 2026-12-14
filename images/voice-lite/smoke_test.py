@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import threading
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -219,6 +219,46 @@ def _check_sherpa_tts(m, root: Path) -> None:
     assert pcm == m.float32_to_pcm_s16(samples) and piper.sample_rate == 24000
 
 
+def _check_kokoro_cuda_recovery(m, engine) -> None:
+  gpu_audio = np.array([0.25], dtype=np.float32)
+  cpu_audio = np.array([-0.5], dtype=np.float32)
+  allocation_error = m.Fail("BFCArena::AllocateRawInternal failed to allocate memory")
+  unrelated_error = m.Fail("Kokoro input failed")
+  gpu = Mock()
+  gpu.run.side_effect = [[gpu_audio], allocation_error, [gpu_audio], unrelated_error]
+  cpu = Mock()
+  cpu.run.return_value = [cpu_audio]
+  token = next(iter(engine._vocab))
+  three_chunks = token * (2 * m.KOKORO_MAX_TOKENS + 1)
+
+  with (
+    patch.object(m, "phonemize_with_espeak", side_effect=[three_chunks, token, token]),
+    patch.object(engine, "_session", gpu),
+    patch.object(engine, "_run_options", m.ort.RunOptions()),
+    patch.object(engine, "_cpu_fallback", None),
+    patch.object(m.ort, "InferenceSession", return_value=cpu) as create_session,
+  ):
+    assert engine.synthesize("Three chunks.", "af_heart") == m.float32_to_pcm_s16(
+      np.concatenate([gpu_audio, cpu_audio, cpu_audio])
+    )
+    assert gpu.run.call_count == 2 and cpu.run.call_count == 2
+    create_session.assert_called_once_with(engine._model_path, sess_options=engine._session_options,
+                                           providers=["CPUExecutionProvider"])
+    failed_feeds = gpu.run.call_args.args[1]
+    assert cpu.run.call_args_list[0].args[1] is failed_feeds
+    assert all(call.args[2:] in ((), (None,)) for call in cpu.run.call_args_list)
+
+    assert engine.synthesize("CUDA again.", "af_heart") == m.float32_to_pcm_s16(gpu_audio)
+    assert gpu.run.call_count == 3 and cpu.run.call_count == 2
+    try:
+      engine.synthesize("Unrelated failure.", "af_heart")
+    except m.Fail as error:
+      assert error is unrelated_error
+    else:
+      raise AssertionError("Kokoro suppressed an unrelated ONNX Runtime failure")
+    assert cpu.run.call_count == 2
+
+
 def main() -> None:
   m = _load_voice_server()
 
@@ -255,6 +295,7 @@ def main() -> None:
 
     engine = m.VoiceEngine(models_dir, threads=1, alias="parakeet-kokoro-voice")
     assert engine.vad is not None and engine.turn is not None and engine.tts is not None
+    _check_kokoro_cuda_recovery(m, engine.tts)
     assert engine.vad.score(np.zeros(0, dtype=np.float32)) == (0.0, False)
     # Short 20ms (320-sample) frames buffer until a full 512-sample frame arrives (no zero-padding).
     short = np.full(320, 0.1, dtype=np.float32)
