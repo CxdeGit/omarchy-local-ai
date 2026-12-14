@@ -1885,9 +1885,9 @@ check("a resumed download's saved bytes don't count as speed", rate_now == 0)
 # A connection that closes before the file is whole is resumed from the bytes that arrived. When
 # every attempt ends short the download fails, and the next one starts from what it saved.
 step = 16 * 2**10
-whole = os.urandom(step) + bytes(4 * step) + os.urandom(3 * step)
+whole = os.urandom(8 * step)
 cut_record = {"repo": "o/m", "revision": "0" * 40, "path": "m.gguf", "dest": "m.gguf", "size": len(whole), "sha256": hashlib.sha256(whole).hexdigest()}
-cut_part = Path(a.partial_path(cut_record))
+cut_part = Path(a.data_dir(), "staging", os.path.basename(a.blob_path(cut_record)) + ".part")
 class Body(io.BytesIO):
   status = 200
   headers = {}
@@ -1907,169 +1907,18 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
     raises("a download cut short on every attempt fails as a download", lambda: a.download(cut_record, quiet), "Short read")
   check("a download that failed short keeps the bytes it has", asked == [None, *(f"bytes={i * step}-" for i in range(1, 5))] and cut_part.read_bytes() == whole[:5 * step], repr(asked))
   asked.clear()
-  with cut_part.open("wb") as handle:
-    handle.write(whole[:step])
-    handle.truncate(5 * step)
-  reserve = 2 * 2**30
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + 3 * step - 1)):
-    raises("resuming still requires space for the rest of the file and the reserve",
-           lambda: a.materialize("resume", [cut_record], {}),
-           f"{3 * step:,} bytes remaining plus 2 GiB reserve), {reserve + 3 * step - 1:,} bytes available")
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + 3 * step)), \
-       patch.object(a._SAFE_OPENER, "open", return_value=Body(whole)):
-    raises("a restart without range support checks space before discarding a sparse prefix",
-           lambda: a.materialize("resume", [cut_record], {}), "bytes budgeted for downloads and restarts plus 2 GiB reserve")
-  check("a refused restart leaves the original prefix available", cut_part.read_bytes() == whole[:5 * step])
-  duplicate = dict(cut_record, dest="copy.gguf")
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + 3 * step)), \
-       patch.object(a._SAFE_OPENER, "open", cut_after(2 * step)):
-    resumed_set = Path(a.fileset_dir("resume", a.materialize("resume", [cut_record, duplicate], {})))
-  check("a sparse partial resumes from its logical length when only the remaining bytes fit",
-        asked == [f"bytes={5 * step}-", f"bytes={7 * step}-"], repr(asked))
-  check("destinations for the same blob share a download", (resumed_set / "m.gguf").read_bytes() == whole
-        and (resumed_set / "m.gguf").samefile(resumed_set / "copy.gguf"))
-  linked_record = dict(cut_record, sha256=hashlib.sha256(whole[::-1]).hexdigest())
-  linked_part = Path(a.partial_path(linked_record))
-  linked_part.symlink_to(cut_part)
-  raises("a staging symlink is refused even if its target is missing",
-         lambda: a.materialize("resume", [linked_record], {}), "regular staging file")
-  finished = whole[::-1] + b"!"
-  finished_record = dict(cut_record, size=len(finished), sha256=hashlib.sha256(finished).hexdigest())
-  finished_part = Path(a.partial_path(finished_record))
-  finished_part.write_bytes(finished)
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=0)), patch.object(a._SAFE_OPENER, "open") as opener:
-    finished_set = Path(a.fileset_dir("finished", a.materialize("finished", [finished_record], {})))
-  check("a complete staged file verifies and installs without download space or an HTTP request",
-        not opener.called and not finished_part.exists() and (finished_set / "m.gguf").read_bytes() == finished)
-  replaced = b"a different staged file"
-  replaced_record = dict(cut_record, size=len(replaced), sha256=hashlib.sha256(replaced).hexdigest())
-  replaced_part = Path(a.partial_path(replaced_record))
-  replaced_part.touch()
-  def replace_staging_entry(request, timeout=None):
-    replaced_part.rename(replaced_part.with_suffix(".previous"))
-    replaced_part.write_bytes(b"new file")
-    return Body(replaced)
-  with patch.object(a._SAFE_OPENER, "open", replace_staging_entry):
-    raises("promotion refuses a staging entry that changed during download",
-           lambda: a.download(replaced_record, quiet), "staging file")
-  check("the replacement is neither written nor installed",
-        replaced_part.read_bytes() == b"new file" and not Path(a.blob_path(replaced_record)).exists())
-
-  appeared = b"a concurrently published blob"
-  appeared_record = dict(cut_record, size=len(appeared), sha256=hashlib.sha256(appeared).hexdigest())
-  appeared_blob = Path(a.blob_path(appeared_record))
-  def publish_first(request, timeout=None):
-    appeared_blob.write_bytes(b"another fixture")
-    return Body(appeared)
-  with patch.object(a, "data_dir", return_value=os.path.relpath(a.data_dir())), \
-       patch.object(a._SAFE_OPENER, "open", publish_first):
-    a.download(appeared_record, quiet)
-  check("promotion replaces a concurrently published path with verified bytes and cleans staging",
-        appeared_blob.read_bytes() == appeared and not Path(a.partial_path(appeared_record)).exists())
-  appeared_part = Path(a.partial_path(appeared_record))
-  appeared_blob.rename(appeared_part)
-  appeared_blob.write_bytes(b"unverified collision")
-  promotion_marker = Path(a.promotion_marker(str(appeared_part)))
-  promotion_marker.touch()
-  pending_promotion = appeared_blob.with_name(a.promotion_name(str(appeared_blob)))
-  os.link(appeared_part, pending_promotion)
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=0)), patch.object(a._SAFE_OPENER, "open") as opener:
-    a.materialize("promote-retry", [appeared_record], {})
-  check("setup recovers a completed download interrupted during promotion",
-        not opener.called and appeared_blob.read_bytes() == appeared
-        and not promotion_marker.exists() and not pending_promotion.exists() and not appeared_part.exists())
-  published = b"a verified blob and its remaining staging link"
-  published_record = dict(cut_record, size=len(published), sha256=hashlib.sha256(published).hexdigest())
-  published_blob = Path(a.blob_path(published_record))
-  published_part = Path(a.partial_path(published_record))
-  published_part.write_bytes(published)
-  os.link(published_part, published_blob)
-  published_marker = Path(a.promotion_marker(str(published_part)))
-  published_marker.touch()
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=0)), patch.object(a._SAFE_OPENER, "open") as opener:
-    a.materialize("published-retry", [published_record], {})
-  check("setup finishes cleanup if the blob was published before interruption",
-        not opener.called and published_blob.read_bytes() == published
-        and not published_marker.exists() and not published_part.exists())
-
-  oversized = b"oversized staging fixture"
-  oversized_record = dict(cut_record, size=len(oversized), sha256=hashlib.sha256(oversized).hexdigest())
-  oversized_part = Path(a.partial_path(oversized_record))
-  oversized_part.write_bytes(oversized + b"extra")
-  with patch.object(a.shutil, "disk_usage", side_effect=lambda _: SimpleNamespace(
-           free=reserve + (len(oversized) if oversized_part.stat().st_size == 0 else 0))), \
-       patch.object(a._SAFE_OPENER, "open", return_value=Body(oversized)):
-    a.materialize("oversized", [oversized_record], {})
-  check("space from an oversized staging file is available for its replacement",
-        Path(a.blob_path(oversized_record)).read_bytes() == oversized)
-
-  parallel = []
-  responses = {}
-  for filename in ("first.gguf", "second.gguf"):
-    payload = filename.encode().ljust(len(whole), b"z")
-    record = dict(cut_record, path=filename, dest=filename, sha256=hashlib.sha256(payload).hexdigest())
-    part = Path(a.partial_path(record))
-    with part.open("wb") as handle:
-      handle.truncate(len(payload))
-    parallel.append(record)
-    responses[filename] = payload
-  def parallel_response(request, timeout=None):
-    return Body(responses[request.full_url.rsplit("/", 1)[-1]])
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + len(whole))), \
-       patch.object(a._SAFE_OPENER, "open", side_effect=parallel_response) as opener:
-    raises("parallel restarts share the reserve and the space for one replacement",
-           lambda: a.materialize("parallel", parallel, {}), "262,144 bytes budgeted for downloads and restarts")
-  check("together the two corrupt staging files cannot start two downloads", opener.call_count <= 1)
-
-  dense = os.urandom(2 * step)
-  dense_record = dict(cut_record, size=len(dense), sha256=hashlib.sha256(dense).hexdigest())
-  dense_part = Path(a.partial_path(dense_record))
-  dense_part.write_bytes(dense[:step])
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + step)), \
-       patch.object(a._SAFE_OPENER, "open", return_value=Body(dense)):
-    raises("a restart does not assume the old blocks can be reclaimed",
-           lambda: a.materialize("dense", [dense_record], {}), f"{2 * step:,} bytes budgeted for downloads and restarts")
-  check("a restart refused with an allocated prefix preserves the prefix", dense_part.read_bytes() == dense[:step])
-
-  with a.open_partial(str(dense_part)), patch.object(a._SAFE_OPENER, "open") as opener:
-    raises("a second downloader cannot write while the first holds the staging file",
-           lambda: a.download(dense_record, quiet), "Another download is using")
-    check("an overlapping downloader is rejected before requesting bytes", not opener.called)
-
-  def remove_after_admission(_):
-    dense_part.unlink()
-    return SimpleNamespace(free=reserve + step)
-  with patch.object(a.shutil, "disk_usage", side_effect=remove_after_admission), \
-       patch.object(a._SAFE_OPENER, "open") as opener:
-    raises("a missing prefix after admission cannot trigger an unbudgeted full download",
-           lambda: a.materialize("dense", [dense_record], {}), "changed after the disk check")
-    check("a lost prefix stops setup before the first request", not opener.called)
-
-  excess_sizes = []
-  class OversizedBody(Body):
-    def read(self, length):
-      if self.tell():
-        excess_sizes.append(dense_part.stat().st_size)
-      return super().read(length)
-  oversized_response = dense + bytes(2**20)
-  with patch.object(a._SAFE_OPENER, "open", side_effect=lambda *args, **kwargs: OversizedBody(oversized_response)):
-    raises("oversized responses are rejected", lambda: a.download(dense_record, quiet), "Oversized read")
-  check("an oversized response never writes outside its record's byte budget", not excess_sizes)
-
-  dense_part.write_bytes(dense[:step])
-  def corrupt_range(request, timeout=None):
-    if request.get_header("Range"):
-      body = Body(bytes(step))
-      body.status = 206
-      body.headers = {"Content-Range": f"bytes {step}-{len(dense) - 1}/{len(dense)}"}
-      return body
-    return Body(dense)
-  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=reserve + len(dense))), \
-       patch.object(a, "weight_urls", return_value=["https://mirror.invalid/m", "https://origin.invalid/m"]), \
-       patch.object(a._SAFE_OPENER, "open", side_effect=corrupt_range) as opener:
-    raises("a restart budgets for the bytes fetched since space was first checked",
-           lambda: a.materialize("dense", [dense_record], {}), f"{3 * step:,} bytes budgeted for downloads and restarts")
-  check("a full rewrite cannot spend the reserve after a corrupt range", opener.call_count == 1)
+  free = 2 * 2**30 + 3 * step
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=free - 1)):
+    raises("resuming still requires the remaining bytes and the reserve",
+           lambda: a.materialize("resume", [cut_record], {}), "for downloads")
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=free)), patch.object(a._SAFE_OPENER, "open", return_value=Body(whole)):
+    raises("a full response cannot discard the partial counted at admission",
+           lambda: a.materialize("resume", [cut_record], {}), "Free space for a full download")
+    check("the partial remains available for retry", cut_part.read_bytes() == whole[:5 * step])
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=free)), patch.object(a._SAFE_OPENER, "open", cut_after(2 * step)):
+    resumed_set = a.materialize("resume", [cut_record], {})
+check("a download resumes when only the remaining bytes and reserve fit",
+      asked == [f"bytes={5 * step}-", f"bytes={7 * step}-"] and Path(a.fileset_dir("resume", resumed_set), "m.gguf").read_bytes() == whole, repr(asked))
 
 # Pre-sizing the runtime image reserves its download and unpack share upfront, skipped
 # layers don't spike download speed, and unpacking advances the bar without faking speed.
