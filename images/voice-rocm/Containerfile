@@ -1,9 +1,9 @@
 ARG BASE=docker.io/library/python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
-ARG BUILD=voice-rocm-2
+ARG BUILD=voice-rocm-3
 FROM ${BASE}
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libgomp1 libsndfile1 \
+ && apt-get install -y --no-install-recommends libgomp1 libsndfile1 espeak-ng \
  && rm -rf /var/lib/apt/lists/*
 RUN python3 -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/rocm7.2 \
       torch==2.11.0+rocm7.2 torchaudio==2.11.0+rocm7.2

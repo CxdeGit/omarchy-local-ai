@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Maintainer benchmark: run from a checkout against an already running model."""
 import argparse
+import io
 import json
 import math
 import os
@@ -9,12 +10,16 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
+import urllib.parse
 import urllib.request
+import wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 from agent_local import (LocalError, resolve_model, key_path, choose_gpu, machine_profile,
-                         free_memory, say, meminfo, gib, _read, endpoint, write_atomic, manifest_kind, UNIT_PREFIX)
+                         free_memory, say, meminfo, gib, _read, endpoint, write_atomic, manifest_kind, UNIT_PREFIX,
+                         voice_error_metric, VOICE_FLEURS_TEST, VOICE_FLEURS_REVISION)
 
 
 # The machine the numbers came from. On AMD the kernel carries the GPU driver; an NVIDIA driver
@@ -247,6 +252,81 @@ def bench_voice(rid, key, language, replies, check_language):
   }, samples
 
 
+def voice_error(language, references, hypotheses):
+  from jiwer import cer, wer
+
+  base = language.split("-")[0]
+  characters = voice_error_metric(language) == "cer"
+  convert = None
+  if base == "zh":
+    from opencc import OpenCC
+
+    convert = OpenCC("t2s").convert
+
+  def normalize(text):
+    text = unicodedata.normalize("NFKC", text).casefold()
+    if convert is not None:
+      text = convert(text)
+    words = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in text).split()
+    return ("" if characters else " ").join(words)
+
+  metric = cer if characters else wer
+  error = metric(list(map(normalize, references)), list(map(normalize, hypotheses)))
+  return metric.__name__, round(error, 6)
+
+
+def voice_transcript(rid, key, language, pcm, rate):
+  body = io.BytesIO()
+  with wave.open(body, "wb") as output:
+    output.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+    output.writeframes(pcm)
+  query = urllib.parse.urlencode({"language": language})
+  request = urllib.request.Request(
+    f"{endpoint(rid)}/audio/transcriptions?{query}", data=body.getvalue(),
+    headers={"Content-Type": "audio/wav", "Authorization": f"Bearer {key}"},
+  )
+  start = time.monotonic()
+  with urllib.request.urlopen(request, timeout=60) as response:
+    text = json.load(response)["text"]
+  return text, (time.monotonic() - start) * 1000
+
+
+def bench_voice_recognition(rid, key, language, parquet_path):
+  import pyarrow.parquet as parquet
+  import soundfile
+
+  source = parquet.ParquetFile(parquet_path)
+  split = VOICE_FLEURS_TEST.get(language.split("-")[0])
+  if split is None or os.path.basename(parquet_path) != f"{split[0]}.parquet" or source.metadata.num_rows != split[1]:
+    raise LocalError("Use the pinned FLEURS test parquet named after its configuration, such as de_de.parquet")
+  references, hypotheses, times = [], [], []
+  for batch in source.iter_batches(batch_size=16, columns=["audio", "transcription"]):
+    for row in batch.to_pylist():
+      audio, rate = soundfile.read(io.BytesIO(row["audio"]["bytes"]), dtype="int16")
+      if rate != 16000 or audio.ndim != 1:
+        raise LocalError("FLEURS test audio must be mono at 16 kHz")
+      pcm = audio.astype("<i2", copy=False).tobytes()
+      if not times:
+        voice_transcript(rid, key, language, pcm, rate)
+      text, elapsed_ms = voice_transcript(rid, key, language, pcm, rate)
+      references.append(row["transcription"])
+      hypotheses.append(text)
+      times.append(elapsed_ms)
+  if not times or len(times) != source.metadata.num_rows:
+    raise LocalError("Could not measure every FLEURS test utterance")
+  metric, error = voice_error(language, references, hypotheses)
+  times.sort()
+  return {
+    "stt_samples": len(times),
+    "stt_split": split[0],
+    "stt_revision": VOICE_FLEURS_REVISION,
+    "stt_metric": metric,
+    "stt_error": error,
+    "stt_p50_ms": round(times[math.ceil(len(times) * 0.5) - 1], 1),
+    "stt_p90_ms": round(times[math.ceil(len(times) * 0.9) - 1], 1),
+  }
+
+
 def nvidia_process_mib(container):
   """The GPU memory the container's processes hold, in MiB, as nvidia-smi counts it; 0 when it can't say."""
   try:
@@ -265,12 +345,16 @@ def cmd_bench(argv):
   parser.add_argument("--voice-replies", help="a UTF-8 file with one reply per line and | between clauses")
   parser.add_argument("--language", default="en", help="language of the voice replies")
   parser.add_argument("--voice-language-id-cache", help="cache directory for the pinned spoken-language classifier")
+  parser.add_argument("--voice-fleurs", help="one local FLEURS test split in parquet format")
   args = parser.parse_args(argv)
   active = resolve_model(args.recipe, running_only=True)
   kind = manifest_kind(active)
   image = kind == "image"
   voice = kind == "voice"
-  if voice:
+  recognition_only = voice and active.get("runtime", {}).get("api") == "voice-recognition"
+  if recognition_only and not args.voice_fleurs:
+    parser.error("a recognition-only voice benchmark needs --voice-fleurs")
+  if voice and not recognition_only:
     if not args.voice_replies:
       parser.error("a voice benchmark needs --voice-replies")
     if args.language != "en" and not args.voice_language_id_cache:
@@ -308,9 +392,24 @@ def cmd_bench(argv):
       timings = {"generation": bench_image(rid, key, active)}
       method = f"tools/bench: 1 warmup, then {BENCH_IMAGES} {BENCH_IMAGE_SIZE}x{BENCH_IMAGE_SIZE} images through /v1/images/generations at the recipe's default steps, the median kept"
     elif voice:
-      voice_timings, speech_samples = bench_voice(rid, key, args.language, replies, args.voice_language_id_cache)
+      speech_samples = []
+      voice_timings = {"language": args.language, "speech_available": not recognition_only}
+      methods = []
+      if not recognition_only:
+        tts, speech_samples = bench_voice(rid, key, args.language, replies, args.voice_language_id_cache)
+        voice_timings.update(tts)
+        methods.append("1 warmup and 3 repetitions through /v1/audio/speech, first PCM of the first clause and server synthesis time per second of audio")
+      if args.voice_fleurs:
+        voice_timings.update(bench_voice_recognition(rid, key, args.language, args.voice_fleurs))
+        methods.append(f"one warmup then the complete {os.path.basename(args.voice_fleurs)} FLEURS test split via /v1/audio/transcriptions")
+        if speech_samples:
+          references = [" ".join(reply) for reply in replies] * 3
+          transcripts = [voice_transcript(rid, key, args.language, pcm, rate)[0] for pcm, rate in speech_samples]
+          metric, error = voice_error(args.language, references, transcripts)
+          voice_timings.update(roundtrip_metric=metric, roundtrip_error=error)
+          methods.append("round-trip error on each rendered reply through the same recognizer")
       timings = {"voice": voice_timings}
-      method = "tools/bench: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and server-reported synthesis time divided by audio duration"
+      method = "tools/bench: " + ". ".join(methods)
     else:
       timings = bench_text(rid, key, corpus)
       method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed"
@@ -322,7 +421,8 @@ def cmd_bench(argv):
 
     classifier = SpokenLanguage(args.voice_language_id_cache)
     detected = [classifier.classify(pcm, rate)[0] for pcm, rate in speech_samples]
-    if any(code != args.language for code in detected):
+    expected = args.language.split("-")[0]
+    if any(code != expected for code in detected):
       counts = ", ".join(f"{code}: {detected.count(code)}" for code in sorted(set(detected)))
       raise LocalError(f"Expected every voice sample in {args.language}. Detected {counts}")
     voice_timings.update(language_id_model=MODEL, language_id_unit="reply", language_id_checked=len(detected),

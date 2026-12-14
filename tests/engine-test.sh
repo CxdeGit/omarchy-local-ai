@@ -3319,6 +3319,16 @@ with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"models": 
   raises("a voice-server missing turn is refused", lambda: a.post_start_checks("parakeet-kokoro-voice", "test-key", voice_rt), "found no turn model for voice")
 with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"models": null}')]):
   raises("a malformed null models /props payload raises LocalError for rollback", lambda: a.post_start_checks("parakeet-kokoro-voice", "test-key", voice_rt), "found no stt, tts, vad, turn model for voice")
+recognition_rt = dict(voice_rt, api="voice-recognition")
+recognition_found = b'{"models": {"stt": ["stt/model.bin"], "tts": [], "vad": ["onnx/model.onnx"], "turn": ["turn/model.onnx"]}, "tts_languages": []}'
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, recognition_found), (503, b"")]):
+  a.post_start_checks("whisper-recognition", "test-key", recognition_rt)
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, voice_found)]):
+  raises("a recognition-only runtime rejects a server advertising speech",
+         lambda: a.post_start_checks("whisper-recognition", "test-key", recognition_rt), "exposed speech")
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, recognition_found), (200, b"")]):
+  raises("a recognition-only runtime rejects a server responding to speech requests",
+         lambda: a.post_start_checks("whisper-recognition", "test-key", recognition_rt), "did not reject speech")
 voice_cat = SimpleNamespace(root=str(repo), recipes={"model": recipe, "parakeet-kokoro-voice": voice_rec},
                             runtimes={"server": runtime, "voice-lite": voice_rt}, best=voice_best)
 cpu_best_rid, _, _, cpu_best_gpu = a.resolve_best(voice_cat, cpu_only_profile, field="voice")
