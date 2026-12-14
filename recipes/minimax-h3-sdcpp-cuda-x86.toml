@@ -13,10 +13,6 @@ download_gib = 22.64
 gpu = "nvidia-rtx5090-laptop"
 measured = "measurements/minimax-h3-sdcpp-cuda-x86-rtx5090-laptop.toml"
 
-[[hardware]]
-gpu = "nvidia-rtx4090"
-measured = "measurements/minimax-h3-sdcpp-cuda-x86-rtx4090.toml"
-
 [[artifacts]]
 repo = "leejet/MiniMax-H3-GGUF"
 revision = "eee1dd2f05b755b28bd1b785925cbfeebfcba9d9"
@@ -45,12 +41,6 @@ lora = "loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
 [[variant]]
 peak_ram_gib = 8
 peak_gpu_gib = 21.8
-
-# mmap and a bounded CUDA pool leave room for short clips beside the RTX 4090 desktop, at 21.1 GiB measured.
-[[variant]]
-peak_ram_gib = 8
-peak_gpu_gib = 21.3
-args = ["--mmap", "--max-vram", "18"]
 
 # Clips are 24 fps, up to the 15 s H3 is made for. Peak VRAM grew by 1.4 GiB from 56 to 124 frames
 # (~0.021 GiB/frame, budgeted at 0.022), fitting up to 5 s clips in 24 GB VRAM and 15 s on 32 GB+.

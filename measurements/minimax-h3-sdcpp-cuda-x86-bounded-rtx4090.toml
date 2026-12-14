@@ -1,4 +1,4 @@
-recipe = "minimax-h3-sdcpp-cuda-x86"
+recipe = "minimax-h3-sdcpp-cuda-x86-bounded"
 measured_at = "2026-12-14"
 image = "ghcr.io/omacom/omarchy-local-ai/sdcpp-cuda-x86@sha256:58bc4a16ece15372689a97b8d0be9b48e43f4c0a2f120b364bcfbc90572cb6ee"
 load_seconds = 4.0
@@ -21,7 +21,7 @@ min_available_during_bench_gib = 51.1
 total_gib = 62.4
 peak_gpu_gib = 21.1
 
-# The normal setup offered a 3 s clip. The server padded its 72-frame request to 73 decoded frames.
+# With 21.7 GiB free VRAM, the setup offered a 3 s clip and the server padded its 72-frame request to 73 decoded frames.
 [[clip]]
 frames = 73
 peak_gpu_gib = 20.4
