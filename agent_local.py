@@ -1345,6 +1345,12 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
       continue
     if not isinstance(variant.get("peak_ram_gib"), (int, float)) or isinstance(variant.get("peak_ram_gib"), bool) or variant["peak_ram_gib"] <= 0:
       errors.append(f"{at}.peak_ram_gib: must be a positive number")
+    if "n1x_desktop_reserve_gib" in variant:
+      reserve = variant["n1x_desktop_reserve_gib"]
+      if type(reserve) not in (int, float) or not 0 < reserve <= RESERVE_GIB:
+        errors.append(f"{at}.n1x_desktop_reserve_gib: must be positive and at most {RESERVE_GIB}")
+      if not recipe.get("experimental"):
+        errors.append(f"{at}.n1x_desktop_reserve_gib: allowed only on experimental recipes")
     cpu_rt = runtime_is_cpu(runtime) or not runtime
     if (not isinstance(variant.get("peak_gpu_gib"), (int, float)) or isinstance(variant.get("peak_gpu_gib"), bool)
         or (variant["peak_gpu_gib"] < 0 if cpu_rt else variant["peak_gpu_gib"] <= 0)):
@@ -1646,8 +1652,11 @@ def fits(variant, profile, gpu):
     return False, f"sized for a discrete GPU's own {variant['peak_gpu_gib']:g} GiB of VRAM"
   uma = _uma_vram_gib(gpu)
   total_ram = profile["ram_gib"] + uma
-  if variant["peak_ram_gib"] + RESERVE_GIB > total_ram:
-    return False, f"needs {variant['peak_ram_gib']:g} GiB RAM plus {RESERVE_GIB} GiB for the desktop, this machine has {total_ram:.1f}"
+  reserve = RESERVE_GIB
+  if gpu["family"] == "nvidia-n1x":
+    reserve = variant.get("n1x_desktop_reserve_gib", RESERVE_GIB)
+  if variant["peak_ram_gib"] + reserve > total_ram:
+    return False, f"needs {variant['peak_ram_gib']:g} GiB RAM plus {reserve:g} GiB for the desktop, this machine has {total_ram:.1f}"
   if uma > 0:
     host_ram = max(0, variant["peak_ram_gib"] - max(0, variant["peak_gpu_gib"]))
     if host_ram + RESERVE_GIB > profile["ram_gib"]:
@@ -1737,12 +1746,15 @@ def match_class(best, profile, gpu, field="recipes", language="en"):
   want_kind, want_size = gpu_memory_class(profile, gpu)
   same = []
   for entry in best.get("class", []):
-    if gpu_class(entry["gpu"]) != gpu_class(gpu["family"]) or not class_recipes(entry, field, language):
+    if gpu_class(entry["gpu"]) != gpu_class(gpu["family"]) or field not in entry:
+      continue
+    if field == "voice" and entry[field] and not class_recipes(entry, field, language):
       continue
     mem = entry_memory_class(entry)
     if mem and mem[0] == want_kind and mem[1] <= want_size:
       same.append((mem[1], entry))
-  return max(same, key=lambda pair: pair[0], default=(0, None))[1]
+  match = max(same, key=lambda pair: pair[0], default=(0, {}))[1]
+  return match if class_recipes(match, field, language) else None
 
 
 def resolve_best(catalog, profile, gpu=None, ctx=None, field="recipes", language="en"):

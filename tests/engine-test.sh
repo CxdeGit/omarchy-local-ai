@@ -220,6 +220,40 @@ check("an N1x laptop has a unified NVIDIA GPU of its own family", n1x["ram_class
 spark = dict(recipe, hardware=[{"gpu": "nvidia-gb10", "measured": "measurements/model.toml"}])
 check("an N1x runs what a GB10 with the same memory runs", a.runtime_supports(dict(runtime, gpus=["nvidia-gb10"]), n1x["gpus"][0]) and a.match_class({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128)]}, n1x, n1x["gpus"][0]) is not None)
 check("best treats the N1x and GB10 as one class", any("same selectors" in e for e in a.validate_best({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128, recipes=["spark"]), dict(entry, gpu="nvidia-n1x", ram_class=128, recipes=["spark"])]}, {"spark": spark})))
+bounded_spark_catalog = a.load_catalog()
+spark_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
+spark_inkling = "inkling-2-mini-iq3s-llamacpp-cuda-arm64"
+with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
+     patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
+     patch.object(a, "cached_pair", return_value=None), \
+     patch.object(a, "meminfo", return_value={"MemTotal": 26_723_024 * 1024}):
+  bounded_n1x = a.machine_profile()
+bounded_gpu = bounded_n1x["gpus"][0]
+with patch.object(a.platform, "machine", return_value="aarch64"):
+  inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x)
+  voice_picks = a.voice_brain_recommendations(bounded_spark_catalog, bounded_n1x)
+  spark_rows = {row["id"]: row for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x, experimental=True)}
+  default_spark_ids = {row["id"] for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x)}
+check("the capped N1x selects 64K Inkling with the normal desktop reserve",
+      inkling_pick == spark_inkling and inkling_variant["ctx"] == 65536
+      and inkling_variant["peak_ram_gib"] + a.RESERVE_GIB <= bounded_n1x["ram_gib"]
+      and "n1x_desktop_reserve_gib" not in inkling_variant)
+check("the 64K Voice recommendation is scoped to the 32 GB class",
+      voice_picks == [spark_inkling]
+      and not a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains"))
+check("Qwen4 fits the capped N1x only as an experimental preset",
+      spark_rows[spark_qwen]["available"] and spark_rows[spark_qwen]["experimental"]
+      and not spark_rows[spark_qwen]["best"]
+      and spark_qwen not in default_spark_ids)
+qwen_variant = bounded_spark_catalog.recipes[spark_qwen]["variant"][0]
+check("the experimental reserve applies only on N1x and still requires adequate RAM",
+      not a.fits(qwen_variant, bounded_n1x, dict(bounded_gpu, family="nvidia-gb10"))[0]
+      and not a.fits(qwen_variant, dict(bounded_n1x, ram_gib=25), bounded_gpu)[0])
+check("a recommended recipe cannot lower the N1x desktop reserve",
+      any("allowed only on experimental recipes" in error for error in
+          a.validate_recipe(spark_qwen, dict(bounded_spark_catalog.recipes[spark_qwen], experimental=False),
+                            bounded_spark_catalog.runtimes)))
+
 # Families that share a class may each have a measurement: a machine shows its own family's,
 # and one chip measurement applies across every RAM class.
 shared = Path(os.environ["HOME"]) / "shared-measurements"
@@ -3332,6 +3366,9 @@ localized_cat = SimpleNamespace(root=voice_cat.root, runtimes=voice_cat.runtimes
 check("a voice language inherits its own list from a smaller class",
       a.match_class(localized_best, profile, a.cpu_device(profile), "voice", "en")["ram_class"] == 64
       and a.match_class(localized_best, profile, a.cpu_device(profile), "voice", "da")["ram_class"] == 32)
+disabled_voice = {"class": [*localized_best["class"][:2], {"gpu": "cpu", "ram_class": 64, "voice": []}]}
+check("an empty voice list masks inherited voice recipes in every language",
+      all(a.match_class(disabled_voice, profile, a.cpu_device(profile), "voice", lang) is None for lang in ("en", "da")))
 check("an oversized Danish GPU voice falls back to the Danish CPU voice",
       a.resolve_best(localized_cat, profile, field="voice", language="da")[0] == "danish-cpu")
 raises("a missing voice language has no English fallback",
