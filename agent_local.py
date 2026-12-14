@@ -1413,7 +1413,33 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
   return errors
 
 
-def validate_best(best, recipes):
+def verified_speech_language(root, hardware, recipe, language, runtime):
+  measured = hardware.get("measured")
+  if not isinstance(measured, str) or not _safe_relpath(measured, "measured", []):
+    return False
+  try:
+    with open(os.path.join(root, measured), "rb") as handle:
+      record = tomllib.load(handle)
+  except (OSError, ValueError):
+    return False
+  voice = record.get("voice")
+  if not isinstance(voice, dict):
+    return False
+  classifier = voice.get("language_id_model")
+  checked = voice.get("language_id_checked")
+  return (
+    record.get("recipe") == recipe
+    and isinstance(record.get("image"), str)
+    and record.get("image") == runtime.get("image")
+    and voice.get("language") == language
+    and classifier == "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"
+    and type(checked) is int and checked >= 8
+    and type(voice.get("language_id_matching")) is int
+    and voice["language_id_matching"] == checked
+  )
+
+
+def validate_best(best, recipes, root=None, runtimes=None):
   errors = []
   classes = best.get("class", [])
   if not isinstance(classes, list) or not classes:
@@ -1477,12 +1503,18 @@ def validate_best(best, recipes):
       if hidden:
         errors.append(f"{where}.{field}: '{name}' is {hidden}, so it can't be recommended")
         continue
-      qualified = any(
-        gpu_class(hw.get("gpu")) == gpu_class(entry.get("gpu"))
+      qualified = [
+        hw
         for hw in (recipe.get("hardware") if isinstance(recipe.get("hardware"), list) else []) if isinstance(hw, dict)
-      )
+        and gpu_class(hw.get("gpu")) == gpu_class(entry.get("gpu"))
+      ]
       if not qualified:
         errors.append(f"{where}: recipe '{name}' has no measured [[hardware]] entry for this GPU")
+      elif root is not None and kind == "voice" and language != "en":
+        runtime_id = recipe.get("runtime")
+        runtime = (runtimes or {}).get(runtime_id, {}) if isinstance(runtime_id, str) else {}
+        if not any(verified_speech_language(root, hw, name, language, runtime) for hw in qualified):
+          errors.append(f"{where}.{field}: '{name}' needs a passing spoken-language check for this image and GPU")
   return errors
 
 
@@ -1521,7 +1553,7 @@ class Catalog:
     valid = {rid: runtime for rid, runtime in self.runtimes.items() if rid not in invalid}
     for rid, recipe in self.recipes.items():
       errors += validate_recipe(rid, recipe, valid, self.root, invalid)
-    errors += validate_best(self.best, self.recipes)
+    errors += validate_best(self.best, self.recipes, self.root, self.runtimes)
     return errors
 
 

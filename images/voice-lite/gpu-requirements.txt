@@ -1,0 +1,11 @@
+conformer==0.3.2
+diffusers==0.29.0
+librosa==0.11.0
+numpy==2.4.6
+omegaconf==2.3.0
+onnxruntime==1.32.0
+pykakasi==2.3.0
+resemble-perth==1.0.1
+s3tokenizer==0.3.0
+sherpa-onnx==2.0.3
+transformers==4.57.6

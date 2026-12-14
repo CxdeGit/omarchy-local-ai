@@ -3296,6 +3296,22 @@ gpu_best_rid, _, _, gpu_best_gpu = a.resolve_best(voice_cat, profile, field="voi
 check("resolve_best falls back to cpu voice model when a GPU class lists no voice recipe",
       gpu_best_rid == "parakeet-kokoro-voice" and gpu_best_gpu["family"] == "cpu", repr((gpu_best_rid, gpu_best_gpu)))
 localized_cpu = dict(voice_rec, name="Danish CPU", voice_languages=["da"])
+with tempfile.TemporaryDirectory() as evidence:
+  best_da = {"class": [{"gpu": "cpu", "ram_class": 32, "voice": {"da": ["danish-cpu"]}}]}
+  evidence_path = Path(evidence) / localized_cpu["hardware"][0]["measured"]
+  evidence_path.parent.mkdir()
+  run_validation = lambda: a.validate_best(best_da, {"danish-cpu": localized_cpu}, evidence, {"voice-lite": voice_rt})
+  check("a localized recommendation needs spoken-language evidence", any("spoken-language" in e for e in run_validation()))
+  lid_evidence = (
+    f'recipe = "danish-cpu"\nimage = "{voice_rt["image"]}"\n'
+    '[voice]\nlanguage = "da"\nlanguage_id_model = "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"\n'
+    'language_id_checked = 8\nlanguage_id_matching = 8\n'
+  )
+  evidence_path.write_text(lid_evidence)
+  check("a localized recommendation accepts matching evidence", not run_validation())
+  evidence_path.write_text(lid_evidence.replace("matching = 8", "matching = 7"))
+  check("a localized recommendation requires every checked sample to match",
+        any("spoken-language" in e for e in run_validation()))
 localized_gpu = dict(voice_rec, name="Danish GPU", runtime=recipe["runtime"], voice_languages=["da"],
                      variant=[{"peak_ram_gib": 8192, "peak_gpu_gib": 8192}])
 gpu_voice_class = dict(entry, voice={"da": ["danish-gpu"]})

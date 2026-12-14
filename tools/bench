@@ -193,7 +193,7 @@ def bench_image(rid, key, active):
   }
 
 
-def bench_voice(rid, key, language, replies):
+def bench_voice(rid, key, language, replies, check_language):
   def speech(text):
     body = {"input": text, "response_format": "pcm", "language": language}
     request = urllib.request.Request(
@@ -204,7 +204,7 @@ def bench_voice(rid, key, language, replies):
     with urllib.request.urlopen(request, timeout=60) as response:
       first = response.read(2)
       first_at = time.monotonic()
-      audio_bytes = len(first) + len(response.read())
+      pcm = first + response.read()
       rate = int(response.headers["X-Sample-Rate"])
       try:
         synthesis_seconds = float(response.headers.get("X-Elapsed-Ms", "")) / 1000
@@ -212,21 +212,24 @@ def bench_voice(rid, key, language, replies):
         raise LocalError("The voice server did not report synthesis time") from None
     if not math.isfinite(synthesis_seconds) or synthesis_seconds < 0:
       raise LocalError("The voice server reported invalid synthesis time")
-    if audio_bytes == 0 or rate <= 0:
+    if not pcm or len(pcm) % 2 or rate <= 0:
       raise LocalError("The server answered without speech")
-    return first_at - start, synthesis_seconds, audio_bytes / (2 * rate)
+    return first_at - start, synthesis_seconds, pcm, rate
 
   speech(replies[0][0])
   first_times = []
+  samples = []
   synthesis_time = audio_seconds = 0
   for _ in range(3):
     for clauses in replies:
       for index, clause in enumerate(clauses):
-        first, synthesis, seconds = speech(clause)
+        first, synthesis, pcm, rate = speech(clause)
         if index == 0:
           first_times.append(first)
         synthesis_time += synthesis
-        audio_seconds += seconds
+        audio_seconds += len(pcm) / (2 * rate)
+        if check_language:
+          samples.append((pcm, rate))
   first_times.sort()
   return {
     "language": language,
@@ -234,7 +237,7 @@ def bench_voice(rid, key, language, replies):
     "first_audio_p50_ms": round(first_times[math.ceil(len(first_times) * 0.5) - 1] * 1000, 1),
     "first_audio_p90_ms": round(first_times[math.ceil(len(first_times) * 0.9) - 1] * 1000, 1),
     "tts_rtf": round(synthesis_time / audio_seconds, 4),
-  }
+  }, samples
 
 
 def nvidia_process_mib(container):
@@ -254,6 +257,7 @@ def cmd_bench(argv):
   parser.add_argument("--output", help="write the measurement record here (default: print it)")
   parser.add_argument("--voice-replies", help="a UTF-8 file with one reply per line and | between clauses")
   parser.add_argument("--language", default="en", help="language of the voice replies")
+  parser.add_argument("--voice-language-id-cache", help="cache directory for the pinned spoken-language classifier")
   args = parser.parse_args(argv)
   active = resolve_model(args.recipe, running_only=True)
   kind = manifest_kind(active)
@@ -262,6 +266,8 @@ def cmd_bench(argv):
   if voice:
     if not args.voice_replies:
       parser.error("a voice benchmark needs --voice-replies")
+    if args.language != "en" and not args.voice_language_id_cache:
+      parser.error("a localized voice benchmark needs --voice-language-id-cache")
     with open(args.voice_replies, encoding="utf-8") as handle:
       replies = [line.strip().split("|") for line in handle if line.strip()]
     if not replies or any(not clause.strip() for reply in replies for clause in reply):
@@ -295,7 +301,8 @@ def cmd_bench(argv):
       timings = {"generation": bench_image(rid, key, active)}
       method = f"tools/bench: 1 warmup, then {BENCH_IMAGES} {BENCH_IMAGE_SIZE}x{BENCH_IMAGE_SIZE} images through /v1/images/generations at the recipe's default steps, the median kept"
     elif voice:
-      timings = {"voice": bench_voice(rid, key, args.language, replies)}
+      voice_timings, speech_samples = bench_voice(rid, key, args.language, replies, args.voice_language_id_cache)
+      timings = {"voice": voice_timings}
       method = "tools/bench: 1 warmup, then 3 repetitions through /v1/audio/speech; time to first PCM sample of the first clause and server-reported synthesis time divided by audio duration"
     else:
       timings = bench_text(rid, key, corpus)
@@ -303,6 +310,17 @@ def cmd_bench(argv):
   finally:
     stop.set()
     sampler.join()
+  if voice and speech_samples:
+    from voice_language_id import MODEL, SpokenLanguage
+
+    classifier = SpokenLanguage(args.voice_language_id_cache)
+    detected = [classifier.classify(pcm, rate)[0] for pcm, rate in speech_samples]
+    if any(code != args.language for code in detected):
+      counts = ", ".join(f"{code}: {detected.count(code)}" for code in sorted(set(detected)))
+      raise LocalError(f"Expected every voice sample in {args.language}. Detected {counts}")
+    voice_timings.update(language_id_model=MODEL, language_id_checked=len(detected),
+                         language_id_matching=len(detected))
+    method += ". Spoken-language ID on each rendered clause after the timing run."
   mem = meminfo()
   pins = []
   for f in active["files"]:

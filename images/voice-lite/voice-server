@@ -669,21 +669,38 @@ class ParakeetSTTEngine:
 
 class VoiceEngine:
   def __init__(self, models_dir: Path, threads: int, alias: str, tts_backend: str = "kokoro",
-               tts_language: str = "en") -> None:
+               tts_language: str = "en", stt_backend: str = "parakeet",
+               tts_precision: str = "fp32") -> None:
     self.threads = threads
     self.alias = alias
     self.models = discover_models(models_dir)
     self.stt: ParakeetSTTEngine | None = None
+    self.stt_language = "da" if stt_backend in ("edda", "whisper-small-da") else ""
     self.tts: KokoroTTSEngine | SherpaTTSEngine | None = None
     self.tts_language = language_code(tts_language).split("-")[0]
     self.vad: SileroVADEngine | None = None
     self.turn: SmartTurnEngine | None = None
 
     t0 = time.monotonic()
-    if self.models["stt"]:
+    if stt_backend == "edda":
+      from voice_gpu import EddaSTTEngine
+
+      self.stt = EddaSTTEngine(models_dir / "stt" / "edda")
+      self.models["stt"] = [Path(file).relative_to(models_dir).as_posix() for file in self.stt.files]
+    elif stt_backend == "whisper-small-da":
+      from voice_cpu import DanishWhisperSTTEngine
+
+      self.stt = DanishWhisperSTTEngine(models_dir / "stt" / "whisper-small-da", threads)
+      self.models["stt"] = [Path(file).relative_to(models_dir).as_posix() for file in self.stt.files]
+    elif self.models["stt"]:
       enc, dec, join, tok = [models_dir / p for p in self.models["stt"]]
       self.stt = ParakeetSTTEngine(enc, dec, join, tok, threads=threads)
-    if tts_backend != "kokoro":
+    if tts_backend == "chatterbox":
+      from voice_gpu import ChatterboxTTSEngine
+
+      self.tts = ChatterboxTTSEngine(models_dir / "tts" / "chatterbox", tts_precision)
+      self.models["tts"] = [Path(file).relative_to(models_dir).as_posix() for file in self.tts.files]
+    elif tts_backend != "kokoro":
       self.tts = SherpaTTSEngine(models_dir / "tts" / tts_backend, tts_backend, threads, self.tts_language)
       self.models["tts"] = [Path(file).relative_to(models_dir).as_posix() for file in self.tts.files]
     elif self.models["tts"]:
@@ -703,7 +720,10 @@ class VoiceEngine:
       "backend": "lite",
       "sample_rate": self.tts.sample_rate if self.tts else TTS_SAMPLE_RATE,
       "tts_languages": sorted(self.tts.languages) if self.tts else [],
+      **({"tts_presets": {self.tts_language: self.tts.voice_names}}
+         if self.tts and self.tts_language != "en" else {}),
       "stt_sample_rate": STT_SAMPLE_RATE,
+      **({"stt_languages": [self.stt_language]} if self.stt_language else {}),
       "voice_presets": list(OMARCHY_VOICE_PRESETS.keys()),
       "voices": self.tts.voice_names if self.tts else [],
       "threads": self.threads,
@@ -827,7 +847,9 @@ def make_handler(engine: VoiceEngine, api_key: str):
           return self._send_json(400, {"error": "invalid sample_rate"})
         try:
           if language:
-            language_code(language)
+            code = language_code(language).split("-")[0]
+            if engine.stt_language and code != engine.stt_language:
+              raise ValueError(f"unsupported transcription language: {language}")
           samples, sr = decode_audio_payload(raw, default_rate=default_sr)
         except (ValueError, wave.Error, EOFError) as exc:
           return self._send_json(400, {"error": str(exc)})
@@ -969,8 +991,10 @@ def main() -> int:
   parser.add_argument("--alias", default="parakeet-kokoro-voice")
   parser.add_argument("--api-key-file", default="")
   parser.add_argument("--threads", type=int, default=0, help="CPU threads (0 = auto)")
-  parser.add_argument("--tts", choices=("kokoro", "piper", "supertonic"), default="kokoro")
+  parser.add_argument("--stt", choices=("parakeet", "edda", "whisper-small-da"), default="parakeet")
+  parser.add_argument("--tts", choices=("kokoro", "piper", "supertonic", "chatterbox"), default="kokoro")
   parser.add_argument("--tts-language", default="en")
+  parser.add_argument("--tts-precision", choices=("fp32", "fp16", "bf16"), default="fp32")
   args = parser.parse_args()
 
   if args.health_check is not None:
@@ -989,7 +1013,8 @@ def main() -> int:
 
   threads = args.threads if args.threads > 0 else detect_threads()
   engine = VoiceEngine(Path(args.models), threads=threads, alias=args.alias,
-                       tts_backend=args.tts, tts_language=args.tts_language)
+                       tts_backend=args.tts, tts_language=args.tts_language,
+                       stt_backend=args.stt, tts_precision=args.tts_precision)
   print(
     f"voice-server: listening on {args.host}:{args.port} "
     f"(threads={threads}, load={engine.load_seconds}s, models={engine.models})",
