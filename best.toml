@@ -37,6 +37,9 @@ voice_brains = ["inkling-2-mini-gufo"]
 gpu = "amd-strix-halo"
 ram_class = 64
 recipes = ["inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
+# On the 64 GB Framework Desktop, Inkling scored 91.4 and Qwen4 scored 88.8 on the voice track.
+# Qwen4 reaches its first clause in 0.70 s against Inkling's 2.35 s.
+voice_brains = ["inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
 videos = ["minimax-h3-sdcpp"]
 
 # The N1x and the GB10 share these lists (GPU_CLASSES): only memory sets them apart.
