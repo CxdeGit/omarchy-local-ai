@@ -20,6 +20,7 @@ import itertools
 import json
 import math
 import os
+import platform
 import posixpath
 import pty
 import random
@@ -1027,6 +1028,8 @@ def validate_runtime(rid, runtime, root=None):
       errors.append(f"{where}.compute_caps: must be a non-empty list of compute capabilities like '8.6' or '12.0+'")
     elif "cdi-nvidia" not in devices:
       errors.append(f"{where}.compute_caps: only applies to NVIDIA runtimes using cdi-nvidia")
+  if "arch" in runtime and runtime["arch"] not in ("x86_64", "aarch64"):
+    errors.append(f"{where}.arch: must be x86_64 or aarch64")
   port = runtime.get("port")
   if not isinstance(port, int) or not 1 <= port <= 65535:
     errors.append(f"{where}.port: must be 1-65535")
@@ -1545,7 +1548,10 @@ def compute_cap_supported(runtime, gpu):
 def runtime_supports(runtime, gpu):
   """Whether the runtime's image works on this GPU: its vendor, its class, or
   `nvidia-discrete` for discrete NVIDIA GPUs, is in `gpus`, and its compute capability
-  matches `compute_caps` when the runtime restricts CUDA targets."""
+  matches `compute_caps` when the runtime restricts CUDA targets. An architecture-specific
+  image also has to match the host."""
+  if "arch" in runtime and runtime["arch"] != platform.machine():
+    return False
   if bool(runtime.get("pair")) != (gpu.get("nodes", 1) == 2):
     return False
   if runtime_is_cpu(runtime):
@@ -1802,7 +1808,7 @@ def recipe_listing(catalog, profile, running=(), experimental=False, retired=Fal
       "active": rid in running,
       # What the card shows: the measured footprint (VRAM on discrete GPUs, RAM on unified/CPU),
       # host RAM needed, context and speed at a long prompt on this chip.
-      "memory_gib": variant_memory_gib(variant),
+      "memory_gib": variant["peak_gpu_gib"] if discrete_vram else variant_memory_gib(variant),
       "ram_gib": variant["peak_ram_gib"] if variant else None,
       "memory_kind": ("vram" if discrete_vram else "ram") if variant else None,
       # What its setup downloads, when the recipe says.
