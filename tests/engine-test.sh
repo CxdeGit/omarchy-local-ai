@@ -2730,6 +2730,18 @@ with patch.object(a, "recipe_installed", side_effect=lambda rid: rid == "model-s
   on_big_installed = {row["id"]: row for row in a.recipe_listing(dedup_catalog, big_prof)}
 check("an already-installed fallback stays listed alongside the stronger build",
       on_big_installed["model-big"]["available"] and on_big_installed["model-small"]["available"], repr(on_big_installed))
+offload_catalog = a.load_catalog()
+offload_ids = {"inkling-2-mini-llamacpp-cuda-offload", "qwen4-35b-a3b-llamacpp-cuda-offload"}
+offload_gpu = {"vendor": "nvidia", "family": "nvidia-rtx4090", "unified": False,
+               "memory_gib": 24, "vram_gib": 24, "vram_class": 24, "compute_cap": "8.9"}
+for machine, host in (("x86_64", "x86"), ("aarch64", "aarch64")):
+  offload_profile = {"platform": host, "ram_gib": 31, "ram_class": 32, "gpus": [offload_gpu]}
+  with patch.object(a.platform, "machine", return_value=machine):
+    offered = {row["id"] for row in a.recipe_listing(offload_catalog, offload_profile, experimental=True)
+               if row["available"] and row["id"] in offload_ids}
+  check(f"CUDA expert offload availability follows the host architecture on {machine}",
+        offered == (offload_ids if machine == "x86_64" else set()), repr(offered))
+
 # An experimental recipe is kept for trying by name: listed once set up or when asked for, never recommended.
 trial = dict(copy.deepcopy(recipe), experimental=True)
 trial_catalog = SimpleNamespace(root=str(repo), recipes={"model": recipe, "trial": trial}, runtimes=both, best=images_best)

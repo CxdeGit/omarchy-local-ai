@@ -60,6 +60,7 @@ The real records are the examples and source of values:
 | [best.toml](../best.toml) | Unique classes requiring `gpu` (or `"cpu"` for CPU-universal fallbacks) and exactly one of `ram_class` (unified GPUs and CPU) or `vram_class` (discrete GPUs), with ordered lists of models measured on that GPU class, each holding only its kind: text recipes (`recipes`), image models (`images`), video models (`videos`), music models (`music`) and voice models (`voice`). A class needs at least one; a machine too small for any text model may list only the others. A machine with no list of a kind at its own class takes it from the nearest smaller class of the same GPU that has one, or from the `cpu` class when `best.toml` lists one for that kind. |
 
 IDs contain lowercase alphanumeric components separated by single dots or hyphens.
+A runtime pinned to a single CPU architecture can set `arch = "x86_64"` or `arch = "aarch64"`.
 Artifact repositories are `owner/name`, revisions are 40-hex commits, and files,
 destinations and role paths must be relative without empty, `.` or `..` components.
 File globs expand against the pinned Hugging Face tree. LFS files verify by SHA256;
