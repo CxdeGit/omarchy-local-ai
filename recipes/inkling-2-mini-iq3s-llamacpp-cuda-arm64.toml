@@ -1,5 +1,5 @@
 name = "Inkling 2 Mini"
-runtime = "llamacpp-cuda-keyfile"
+runtime = "llamacpp-cuda"
 vendor = "thinkingmachines"
 architecture = "moe"
 input = ["text", "image"]

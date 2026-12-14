@@ -1,5 +1,5 @@
 name = "Qwen4 35B-A3B"
-runtime = "llamacpp-cuda-keyfile"
+runtime = "llamacpp-cuda"
 vendor = "qwen"
 architecture = "moe"
 input = ["text", "image"]
