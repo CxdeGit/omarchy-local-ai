@@ -59,7 +59,10 @@ voice_brains = ["inkling-2-mini-tensorfold"]
 gpu = "nvidia-gb10"
 ram_class = 32
 recipes = ["inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
+# The capped Voice track scored 90.4. First clauses across 40 dev utterances took 4.03 s p50 and 8.92 s p90.
 voice_brains = ["inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
+images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
+music = ["ace-step-1.5-turbo-acestep-cuda"]
 
 # Inkling 2 Mini leads at 64 GB and fits in 41 GiB with one stream; Qwen4 35B-A3B follows in 36 GiB with the
 # full 262K window. In a blind-judged run of Omarchy's theme, plugin, app and game make tasks on an RTX 5090
