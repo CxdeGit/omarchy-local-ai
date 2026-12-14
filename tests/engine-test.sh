@@ -2820,7 +2820,8 @@ discrete_cat = SimpleNamespace(
 discrete_rows = {row["id"]: row for row in a.recipe_listing(discrete_cat, discrete_profile)}
 check("recipe_listing reports VRAM footprint as memory_gib and host RAM as ram_gib on discrete GPUs",
       discrete_rows["gpu-fit"]["memory_gib"] == 23.3 and discrete_rows["gpu-fit"]["ram_gib"] == 4
-      and discrete_rows["ram-offload"]["memory_gib"] == 20 and discrete_rows["ram-offload"]["ram_gib"] == 20,
+      and discrete_rows["ram-offload"]["memory_gib"] == 5 and discrete_rows["ram-offload"]["ram_gib"] == 20
+      and discrete_rows["ram-offload"]["memory_kind"] == "vram",
       repr(discrete_rows))
 with patch.object(a, "unit_props", return_value={}), patch.object(a, "free_memory", return_value=(64, 48)):
   picture_row = a.model_record("picture", picture_manifest, profile)

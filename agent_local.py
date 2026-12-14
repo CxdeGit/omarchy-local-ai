@@ -1778,7 +1778,7 @@ def recipe_listing(catalog, profile, running=(), experimental=False, retired=Fal
       "active": rid in running,
       # What the card shows: the measured footprint (VRAM on discrete GPUs, RAM on unified/CPU),
       # host RAM needed, context and speed at a long prompt on this chip.
-      "memory_gib": variant_memory_gib(variant),
+      "memory_gib": variant["peak_gpu_gib"] if discrete_vram else variant_memory_gib(variant),
       "ram_gib": variant["peak_ram_gib"] if variant else None,
       "memory_kind": ("vram" if discrete_vram else "ram") if variant else None,
       # What its setup downloads, when the recipe says.
