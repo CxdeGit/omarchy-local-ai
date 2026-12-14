@@ -1,0 +1,14 @@
+image = "ghcr.io/omacom/omarchy-local-ai/llamacpp-cuda@sha256:4698db9b2c3e4bee442af7a4b47eaad9d680307edc2438e3ce2e0454645f1088"
+publisher = "Omacom (.github/workflows/images.yml, llamacpp-cuda:v1.1.1-104)"
+reviewer = "GPT-6 in Codex"
+date = "2026-12-14"
+version = "llama.cpp v1.1.1 (1579b02545274244eb159d204218d8dfab37baf0), CUDA 13.4.3 for compute 12.1a"
+source = "Open (MIT), https://github.com/ggml-org/llama.cpp, built by images/llamacpp-cuda/Containerfile"
+license_url = "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/LICENSE"
+license_sha256 = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+checked = [
+  "The upstream MIT license hashes as above. The CUDA 13.4.3 redistributables and their notices are covered by llamacpp-cuda-4698db9b2c3e.toml for this same image.",
+  "On a Dell RTX Spark with the Inkling 2 Mini IQ3_S model, the sandbox used a read-only root, read-only models mount, temporary key file and an internal network that blocked outbound HTTPS.",
+  "The launcher cleared both key variables from PID 1 before exec. GET requests to /v1/models returned 401 without the key and 200 with it. Inference succeeded and the recorded llama-server PID exited 0 on SIGTERM.",
+  "The same image and launcher passed those checks with Qwen4 IQ3_S on a DGX Spark. A test harness applied memory guards and waited for health on Podman 4.9. The regular engine benchmark and full voice run completed in one container, and systemd recorded status 0 after SIGTERM.",
+]
