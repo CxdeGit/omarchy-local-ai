@@ -1159,6 +1159,7 @@ pair_rt.update(command=["server", "serve"], listen={"host": "--host", "port": "-
 check("a paired runtime fixture is accepted", not a.validate_runtime("pair", pair_rt), "\n".join(a.validate_runtime("pair", pair_rt)))
 for name, mutate, fragment in (
   ("host network without a pair", lambda r: r.pop("pair"), "only for runtimes with a [pair]"),
+  ("a key file", lambda r: r["inputs"].update(key={"file_arg": "--api-key-file"}), "paired runtimes do not support file_arg"),
   ("a pair on the internal network", lambda r: r["run"].pop("network"), "needs run.network"),
   ("a pair without bind flags", lambda r: r.pop("listen"), ".listen"),
   ("bind flags in the command", lambda r: r.update(command=["server", "--port", "1"]), "sets --host, --port itself"),
@@ -1551,6 +1552,14 @@ for fileset in (None, "", "../outside", "a" * 16 + "\n"):
   raises("renderer requires a safe file set", lambda: a.render_container("model", recipe, runtime, variant, {"model": "model.gguf"}, gpu, fileset), "file set")
 check("unit mounts the exact immutable file set", "models/model/" + "a" * 16 + ":/models:ro" in text)
 check("unit injects key through Podman secrets", f"Secret={a.SECRET},type=env,target={a.KEY_ENV}" in text and f"Secret={a.SECRET},type=env,target=API_KEY" in text)
+for name, llama in a.load_catalog_dir(os.environ["ENGINE_ROOT"]).runtimes.items():
+  if llama["command"][0] != "llama-server":
+    continue
+  unit = a.render_container("model", recipe, llama, variant, {"model": "model.gguf"}, gpu, "a" * 16)
+  check(f"{name} mounts the key privately and passes only its path",
+        [line for line in unit.splitlines() if line.startswith("Secret=")] ==
+        [f"Secret={a.SECRET},type=mount,target=/tmp/omarchy-local-api-key,mode=0600"]
+        and '"--api-key-file" "/tmp/omarchy-local-api-key"' in unit)
 
 # A saved setup is installed even if it has never started. Replacing it only
 # changes the current manifest, and removal considers surviving manifests.
@@ -1588,6 +1597,14 @@ repinned = dict(recipe, artifacts=[dict(recipe["artifacts"][0], revision="f" * 4
 check("a new weights pin is an update", update_for(repinned, runtime) == {"image": False, "weights": True, "settings": False, "download_bytes": None})
 retuned = dict(recipe, server={"args": recipe.get("server", {}).get("args", []) + ["--slots", "2"]})
 check("new server arguments are an update", update_for(retuned, runtime) == {"image": False, "weights": False, "settings": True, "download_bytes": None})
+keyfile = dict(runtime, inputs=dict(runtime["inputs"], key={"file_arg": "--api-key-file"}))
+check("switching an installed model to a key file is a settings-only update",
+      update_for(recipe, keyfile) == {"image": False, "weights": False, "settings": True, "download_bytes": None}
+      and a.update_download_bytes(manifest, recipe, keyfile) == 0)
+bad_keyfile = dict(keyfile, inputs=dict(keyfile["inputs"], model={"file_arg": "--model"}))
+check("only the key can map a file argument", any("only the key" in error for error in a.validate_runtime("server", bad_keyfile)))
+override_keyfile = dict(recipe, server={"args": ["--api-key-file=/models/other"]})
+check("recipe args cannot override the key file", any("is set by Omarchy" in error for error in a.validate_recipe("model", override_keyfile, {"server": keyfile})))
 check("a new warm-up is an update", update_for(recipe, dict(runtime, warmup={"prompts": 1, "pieces": 20000})) == {"image": False, "weights": False, "settings": True, "download_bytes": None})
 check("a recipe the catalog dropped has no update", a.pending_update(manifest, SimpleNamespace(recipes={}, runtimes={}), profile) is None)
 # A variant set up for the room a shared card had is kept: the larger one the catalog picks is no

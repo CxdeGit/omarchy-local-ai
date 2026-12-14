@@ -48,6 +48,7 @@ UNIT_PREFIX = "omarchy-agent-local-model-"
 NETWORK_UNIT = "omarchy-agent-local.network"
 NETWORK_NAME = "omarchy-agent-local"
 SECRET = "omarchy-agent-local-key"
+KEY_FILE = "/tmp/omarchy-local-api-key"
 KEY_ENV = "OMARCHY_LOCAL_KEY"
 KEY_PLACEHOLDER = "@OMARCHY_LOCAL_KEY@"
 RESERVE_GIB = 8
@@ -1084,10 +1085,15 @@ def validate_runtime(rid, runtime, root=None):
     if name not in STANDARD_INPUTS:
       errors.append(f"{where}.inputs.{name}: not a standard input ({', '.join(STANDARD_INPUTS)})")
       continue
-    if not isinstance(mapping, dict) or len(mapping) != 1 or set(mapping) - {"arg", "env", "positional"}:
-      errors.append(f"{where}.inputs.{name}: must be exactly one of {{ arg = ... }}, {{ env = ... }} or {{ positional = true }}")
+    if not isinstance(mapping, dict) or len(mapping) != 1 or set(mapping) - {"arg", "env", "positional", "file_arg"}:
+      errors.append(f"{where}.inputs.{name}: must map exactly one of arg, env, positional or file_arg")
       continue
     kind, target = next(iter(mapping.items()))
+    if kind == "file_arg":
+      if name != "key":
+        errors.append(f"{where}.inputs.{name}: only the key can map a file argument")
+        continue
+      kind = "arg"
     # A server that takes its model as a bare argument (`serve <dir>`) gets it right after the command.
     if kind == "positional":
       if name != "model" or target is not True:
@@ -1126,6 +1132,8 @@ def validate_runtime(rid, runtime, root=None):
     if required not in inputs:
       errors.append(f"{where}.inputs: must map '{required}'")
   key = inputs.get("key", {})
+  if isinstance(key, dict) and "file_arg" in key and runtime.get("pair") is not None:
+    errors.append(f"{where}.inputs.key: paired runtimes do not support file_arg")
   if isinstance(key, dict) and "arg" in key:
     if runtime.get("key_on_cmdline") is not True:
       errors.append(f"{where}.inputs.key: an argument key needs key_on_cmdline = true, shown as a warning")
@@ -1365,7 +1373,7 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
     errors.append(f"{where}.server.args: must be a list")
     args = []
   reserved = set(runtime.get("reserved", []))
-  mapped = {mapping.get("arg") for mapping in inputs.values() if isinstance(mapping, dict)}
+  mapped = {mapping.get("arg", mapping.get("file_arg")) for mapping in inputs.values() if isinstance(mapping, dict)}
 
   def check_args(args, at):
     flags = set()
@@ -2576,7 +2584,9 @@ def server_invocation(runtime, recipe, variant, roles, rid):
       if name in ("draft", "text_encoder", "vae", "audio_vae", "lora", "ctx"):
         raise LocalError(f"Runtime has no mapping for {name}")
       continue
-    if "arg" in mapping:
+    if "file_arg" in mapping:
+      argv += [mapping["file_arg"], KEY_FILE]
+    elif "arg" in mapping:
       argv += [mapping["arg"], value]
     elif "positional" in mapping:
       argv.insert(len(runtime.get("command", [])), value)
@@ -2666,9 +2676,12 @@ def render_container(rid, recipe, runtime, variant, roles, gpu, fileset):
       f"PublishPort=127.0.0.1:{port}:{runtime['port']}",
       f"Volume={model_base}/{fileset}:/models:ro",
     ]
-  lines.append(f"Secret={SECRET},type=env,target={KEY_ENV}")
-  if "env" in key_mapping:
-    lines.append(f"Secret={SECRET},type=env,target={key_mapping['env']}")
+  if "file_arg" in key_mapping:
+    lines.append(f"Secret={SECRET},type=mount,target={KEY_FILE},mode=0600")
+  else:
+    lines.append(f"Secret={SECRET},type=env,target={KEY_ENV}")
+    if "env" in key_mapping:
+      lines.append(f"Secret={SECRET},type=env,target={key_mapping['env']}")
   lines += device_lines(runtime, gpu)
   if run.get("group_add") == "keep-groups":
     lines.append("GroupAdd=keep-groups")
