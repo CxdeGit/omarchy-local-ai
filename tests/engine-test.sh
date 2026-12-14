@@ -1884,7 +1884,8 @@ check("a resumed download's saved bytes don't count as speed", rate_now == 0)
 
 # A connection that closes before the file is whole is resumed from the bytes that arrived. When
 # every attempt ends short the download fails, and the next one starts from what it saved.
-whole = os.urandom(64)
+step = 16 * 2**10
+whole = os.urandom(8 * step)
 cut_record = {"repo": "o/m", "revision": "0" * 40, "path": "m.gguf", "dest": "m.gguf", "size": len(whole), "sha256": hashlib.sha256(whole).hexdigest()}
 cut_part = Path(a.data_dir(), "staging", os.path.basename(a.blob_path(cut_record)) + ".part")
 class Body(io.BytesIO):
@@ -1902,13 +1903,28 @@ def cut_after(limit):
   return opener
 quiet = SimpleNamespace(add=lambda amount: None, resumed=lambda amount: None)
 with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value=""):
-  with patch.object(a._SAFE_OPENER, "open", cut_after(8)):
+  with patch.object(a._SAFE_OPENER, "open", cut_after(step)):
     raises("a download cut short on every attempt fails as a download", lambda: a.download(cut_record, quiet), "Short read")
-  check("a download that failed short keeps the bytes it has", asked == [None, "bytes=8-", "bytes=16-", "bytes=24-", "bytes=32-"] and cut_part.read_bytes() == whole[:40], repr(asked))
+  check("a download that failed short keeps the bytes it has", asked == [None, *(f"bytes={i * step}-" for i in range(1, 5))] and cut_part.read_bytes() == whole[:5 * step], repr(asked))
   asked.clear()
-  with patch.object(a._SAFE_OPENER, "open", cut_after(12)):
-    a.download(cut_record, quiet)
-check("a download cut short resumes instead of discarding what arrived", asked == ["bytes=40-", "bytes=52-"] and Path(a.blob_path(cut_record)).read_bytes() == whole, repr(asked))
+  free = 2 * 2**30 + 3 * step
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=free - 1)):
+    raises("resuming still requires the remaining bytes and the reserve",
+           lambda: a.materialize("resume", [cut_record], {}), "for downloads")
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=free)), patch.object(a._SAFE_OPENER, "open", return_value=Body(whole)):
+    raises("a full response cannot discard the partial counted at admission",
+           lambda: a.materialize("resume", [cut_record], {}), "Free space for a full download")
+    check("the partial remains available for retry", cut_part.read_bytes() == whole[:5 * step])
+  def resume_from_origin(request, timeout=None):
+    if request.host == "mirror.example":
+      return Body(whole)
+    return cut_after(2 * step)(request, timeout)
+  sources = ["https://mirror.example/m.gguf", "https://huggingface.co/o/m/resolve/main/m.gguf"]
+  with patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=free)), \
+       patch.object(a, "weight_urls", return_value=sources), patch.object(a._SAFE_OPENER, "open", resume_from_origin):
+    resumed_set = a.materialize("resume", [cut_record], {})
+check("a download resumes from the origin when a mirror ignores the Range header",
+      asked == [f"bytes={5 * step}-", f"bytes={7 * step}-"] and Path(a.fileset_dir("resume", resumed_set), "m.gguf").read_bytes() == whole, repr(asked))
 
 # Pre-sizing the runtime image reserves its download and unpack share upfront, skipped
 # layers don't spike download speed, and unpacking advances the bar without faking speed.
