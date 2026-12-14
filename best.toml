@@ -1,7 +1,7 @@
 # The recommendation per hardware class, in order. `use best` picks the first recipe in the
 # gpu/ram_class pair that fits the machine; later entries are fallbacks for static reasons only.
 # A bigger machine takes each kind's list from the nearest smaller class of its GPU that has one,
-# until its own class lists that kind.
+# until its own class lists that kind. An empty list ends inheritance for that kind.
 # Kept by hand, and what the agents panel puts forward: any recipe whose runtime runs on a machine
 # and that fits it can be added from Local AI, but only these are recommended. A recipe may be listed
 # only for GPUs it has a measurement record for.
@@ -53,6 +53,17 @@ recipes = ["qwen3.8-flash-next-tensorfold", "inkling-2-mini-tensorfold"]
 # Inkling scored 91.6 with a 2.29 s first clause. Flash Next scored 83.2 at 0.96 s.
 voice_brains = ["inkling-2-mini-tensorfold"]
 
+# On a 64 GB N1x capped to 25.49 GiB visible RAM, Inkling 2 Mini IQ3_S with DFlash2
+# fits beside the desktop at 64K while keeping the standard 8 GiB reserve.
+[[class]]
+gpu = "nvidia-gb10"
+ram_class = 32
+recipes = ["inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
+# The capped Voice track scored 90.4. First clauses across 40 dev utterances took 4.03 s p50 and 8.92 s p90.
+voice_brains = ["inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
+images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
+music = ["ace-step-1.5-turbo-acestep-cuda"]
+
 # Inkling 2 Mini leads at 64 GB and fits in 41 GiB with one stream; Qwen4 35B-A3B follows in 36 GiB with the
 # full 262K window. In a blind-judged run of Omarchy's theme, plugin, app and game make tasks on an RTX 5090
 # Laptop, Qwen4 averaged 7.5 of 10 to Inkling 2 Mini's 6.6, a lead that is all one game Inkling left unbuilt:
@@ -63,6 +74,8 @@ voice_brains = ["inkling-2-mini-tensorfold"]
 gpu = "nvidia-gb10"
 ram_class = 64
 recipes = ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"]
+# The 64K Voice preset is qualified for the 32 GB class.
+voice_brains = []
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 videos = ["minimax-h3-sdcpp-cuda"]
 music = ["ace-step-1.5-turbo-acestep-cuda"]
