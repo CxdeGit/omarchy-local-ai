@@ -888,7 +888,8 @@ def main() -> int:
     print("error: VOICE_API_KEY or --api-key-file is required", file=sys.stderr, flush=True)
     return 2
 
-  threads = args.threads if args.threads > 0 else detect_threads()
+  available_threads = detect_threads()
+  threads = min(args.threads, available_threads) if args.threads > 0 else available_threads
   engine = VoiceEngine(Path(args.models), threads=threads, alias=args.alias)
   print(
     f"voice-server: listening on {args.host}:{args.port} "
