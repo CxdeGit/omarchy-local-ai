@@ -1,5 +1,5 @@
 name = "Qwen4 35B-A3B"
-runtime = "llamacpp-compact-vulkan"
+runtime = "llamacpp-compact-vulkan-halo"
 vendor = "qwen"
 architecture = "moe"
 input = ["text", "image"]

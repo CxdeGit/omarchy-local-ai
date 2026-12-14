@@ -528,6 +528,18 @@ amd_rt = {"gpus": ["amd"]}
 check("recipe_gpu prefers a discrete GPU when it fits, and falls back to a larger fitting integrated GPU",
       a.recipe_gpu(dual_amd, small_img, runtime=amd_rt) == dgpu_card
       and a.recipe_gpu(dual_amd, big_vid, runtime=amd_rt) == igpu_big_gtt)
+halo_catalog = a.load_catalog()
+halo_qwen = "qwen4-35b-a3b-iq4-llamacpp"
+halo_gpu = dict(igpu_big_gtt, family="amd-strix-halo", vram_gib=0.5, memory_gib=23)
+mi210 = dict(dgpu_card, family="amd-gfx90a", vram_gib=64, memory_gib=64, vram_class=64)
+halo_profile = dict(dual_amd, ram_gib=31, ram_class=32, gpus=[halo_gpu, mi210])
+halo_runtime = halo_catalog.runtimes[halo_catalog.recipes[halo_qwen]["runtime"]]
+halo_rows = {row["id"]: row for row in a.recipe_listing(halo_catalog, halo_profile)}
+check("the Halo Qwen4 preset stays offered and uses the Halo GPU beside a larger discrete card",
+      halo_rows[halo_qwen]["available"]
+      and a.recipe_gpu(halo_profile, halo_catalog.recipes[halo_qwen], runtime=halo_runtime) == halo_gpu
+      and a.compatibility(halo_catalog, halo_qwen, halo_profile, mi210)[0] is None)
+
 dual_cat = SimpleNamespace(
   recipes={"big-vid": dict(big_vid, runtime="amd-rt", hardware=[{"gpu": "amd-gfx1103", "ram_class": 64, "measured": "m.toml"}])},
   runtimes={"amd-rt": amd_rt},
