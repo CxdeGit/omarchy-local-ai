@@ -3869,6 +3869,23 @@
         "path": "sv/sv_SE/nst/medium/sv_SE-nst-medium.onnx.json",
         "sha256": "d45dd74cbb4eca58694bf04a97e243044092476f28a55ae26424f0653086980a",
         "size": 4157
+      },
+      {
+        "git_oid": "8b100653abffbc8cf2a99b8e60ef110046f3147a",
+        "path": "uk/uk_UA/ukrainian_tts/medium/MODEL_CARD",
+        "sha256": "ce09d0c9d1d90cdc98d1ea8a4ecbdeb5e937d44593876e4194302c5eabbaad9d",
+        "size": 267
+      },
+      {
+        "path": "uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx",
+        "sha256": "7920419ac5f6fd8b6450520f24b52ed5a319cb53dd018fbcd71c9e079cbac84f",
+        "size": 76735663
+      },
+      {
+        "git_oid": "c13f1ec4dff625299bc5607f8d4b1a35f8bcb9d0",
+        "path": "uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx.json",
+        "sha256": "4e96e72917ca9b94edc77d6ccfee03a73f450ba2fc1ca93c2e562bc014e5aa55",
+        "size": 2002
       }
     ],
     "stabilityai/stable-audio-3-optimized@30cb2644da54bfa63275d1bc7f1fa67fc718680f": [
