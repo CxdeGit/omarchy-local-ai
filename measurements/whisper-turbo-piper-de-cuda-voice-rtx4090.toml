@@ -22,6 +22,7 @@ total_gib = 62.4
 peak_gpu_gib = 2.4
 
 [voice]
+listening_note = "The maintainer listened to the wave 1 default voice on 2026-12-15."
 language = "de"
 speech_available = true
 samples = 24
