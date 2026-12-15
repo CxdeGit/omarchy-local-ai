@@ -54,6 +54,50 @@ def raises(name, fn, message=""):
   check(name, False, "expected LocalError")
 
 
+# The launchers put the key in /tmp on a read-only root. Exercise them without a
+# GPU, substituting only the container's tmpfs path and the TensorFold binary.
+launchers_exercised = 0
+for folder, launcher_name, server, key_name in (
+  ("sdcpp-cuda", "sdcpp-serve", "sd-server", "SD_API_KEY"),
+  ("sdcpp-cuda-x86", "sdcpp-serve", "sd-server", "SD_API_KEY"),
+  ("stable-audio-3-vulkan", "sa3-serve", "sa3-server", "SA3_API_KEY"),
+  ("tensorfold-inkling2-small", "tensorfold-serve", "tensorfold-native", "TENSORFOLD_API_KEY"),
+):
+  launcher = Path(os.environ["ENGINE_ROOT"]) / "images" / folder / launcher_name
+  if not launcher.is_file():
+    continue
+  launchers_exercised += 1
+  with tempfile.TemporaryDirectory() as temporary:
+    tmp = Path(temporary)
+    stub = tmp / server
+    stub.write_text("#!/bin/sh\n" + f'test -z "${{{key_name}+set}}${{OMARCHY_LOCAL_KEY+set}}" || exit 99\n'
+                    + 'printf "%s\\0" "$@"\n')
+    stub.chmod(0o700)
+    script = tmp / launcher_name
+    script.write_text(launcher.read_text().replace("/tmp/", f"{tmp}/").replace(
+      "/opt/tensorfold/native/bin/tensorfold-native", str(stub)))
+    env = {"PATH": f"{tmp}:{os.defpath}", "OMARCHY_LOCAL_KEY": "engine-fixture"}
+    args = ["--name", "a model"]
+    command = ["/bin/sh", str(script), *args]
+    for label, extra in (("a missing", {}), ("an empty", {key_name: ""})):
+      refused = subprocess.run(command, env={**env, **extra}, capture_output=True)
+      check(f"{folder} refuses {label} head key before exec", refused.returncode not in (0, 99))
+    head = subprocess.run(command, env={**env, key_name: "fixture"}, capture_output=True)
+    forwarded = head.stdout.decode().rstrip("\0").split("\0")
+    check(f"{folder} forwards arguments and clears key variables", head.returncode == 0
+          and forwarded[:-1] == [*args, "--api-key-file"])
+    key_file = Path(forwarded[-1])
+    check(f"{folder} writes the key below the container tmpfs", key_file.parent == tmp)
+    check(f"{folder} writes the key with mode 0600", key_file.stat().st_mode & 0o777 == 0o600,
+          oct(key_file.stat().st_mode & 0o777))
+    check(f"{folder} preserves the key text", key_file.read_text().removesuffix("\n") == "fixture")
+    if server == "tensorfold-native":
+      peer = subprocess.run(command, env={**env, "TF_INKLING2_RANK": "1"}, capture_output=True)
+      check(f"{folder} starts the peer without a key", peer.returncode == 0
+            and peer.stdout.decode().rstrip("\0").split("\0") == args)
+check("at least one runtime launcher is exercised", launchers_exercised > 0)
+
+
 runtime = {
   "image": "registry.example/test/server@sha256:" + "a" * 64,
   "tier": "third-party", "review": "reviews/server.toml", "port": 8080,
@@ -3090,14 +3134,17 @@ with patch.object(a, "resolve_remote", return_value=image_remote):
 with patch.object(a, "load_remotes", return_value={"spark": {"host": "spark"}}), patch.object(a, "load_network", return_value={"hosts": {}, "models": {"spark/picture": image_remote}}):
   check("nor is it one of pi's providers", a.remote_targets() == [])
 
-# sd-server lists no recipe id: it's ready when its model status, asked with the key, says so.
+# sd-server checks the status of the startup model, which newer builds load on demand.
 status_url = f"http://127.0.0.1:{a.port_for('picture')}/sdcpp/v1/models/status"
 with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"state": "ready", "model": "sd-cpp-local"}')]) as http:
   a.post_start_checks("picture", "test-key", sd_rt)
 check("an sd-server is checked by its model status, without and then with the key",
       [call.args for call in http.call_args_list] == [(status_url,), (status_url, "test-key")], repr(http.call_args_list))
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"state": "configured", "origin": "command_line"}')]):
+  a.post_start_checks("picture", "test-key", sd_rt)
 for name, answers, message in (("that answers without the key", [(200, b'{"state": "ready"}')], "doesn't enforce its key"),
                                ("whose model isn't ready", [(401, b""), (200, b'{"state": "loading"}')], "loading, not ready"),
+                               ("without the startup model", [(401, b""), (200, b'{"state": "configured"}')], "configured, not ready"),
                                ("that answers no status", [(401, b""), (200, b"not json")], "unknown state")):
   with patch.object(a, "http_status", side_effect=answers):
     raises(f"an sd-server {name} is refused", lambda: a.post_start_checks("picture", "test-key", sd_rt), message)
@@ -3289,6 +3336,25 @@ os.unlink(a.clients_path())
 # Voice models (kind = "voice", api = "voice"): checked via /props for stt, tts, vad and turn parts,
 # available on CPU-only machines, and recommended via best.toml's cpu class fallback on both
 # CPU-only machines and GPU machines whose class lists no voice model of its own.
+voice_requests = []
+def mock_voice_request(request, timeout):
+  voice_requests.append(request)
+  if request.selector.endswith("/audio/speech"):
+    response = io.BytesIO(b"\x00\x00")
+    response.headers = {"X-Sample-Rate": "24000", "X-Elapsed-Ms": "1"}
+    return response
+  return io.BytesIO(b'{"text": "bonjour"}')
+
+with patch.dict(bench.voice_transcript.__globals__, {"endpoint": lambda rid: "http://127.0.0.1:8086/v1"}), \
+     patch.object(a.urllib.request, "urlopen", side_effect=mock_voice_request):
+  transcript, _ = bench.voice_transcript("voice", "test-key", "fr", b"\x00\x00", 16000)
+  timing, _ = bench.bench_voice("voice", "test-key", "fr", [["bonjour"]], False)
+check("voice benchmarks authenticate their initial speech and transcription requests",
+      transcript == "bonjour" and timing["samples"] == 3 and len(voice_requests) == 5
+      and all(req.get_header("Authorization") == "Bearer test-key" for req in voice_requests))
+check("voice benchmarks keep the key out of redirectable headers",
+      all("Authorization" not in req.headers for req in voice_requests))
+
 voice_rt = {"image": "registry.example/test/voice-lite@sha256:" + "f" * 64, "tier": "omarchy", "api": "voice", "port": 8086,
             "health": {"probe": ["voice-server", "--health-check", "http://127.0.0.1:8086/health"]}, "command": ["voice-server"],
             "reserved": ["--host", "--port", "--api-key-file", "VOICE_API_KEY"], "run": {"tmpfs": "/tmp"}, "gpus": ["cpu"],
@@ -3319,6 +3385,16 @@ with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"models": 
   raises("a voice-server missing turn is refused", lambda: a.post_start_checks("parakeet-kokoro-voice", "test-key", voice_rt), "found no turn model for voice")
 with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"models": null}')]):
   raises("a malformed null models /props payload raises LocalError for rollback", lambda: a.post_start_checks("parakeet-kokoro-voice", "test-key", voice_rt), "found no stt, tts, vad, turn model for voice")
+recognition_rt = dict(voice_rt, api="voice-recognition")
+recognition_found = b'{"models": {"stt": ["stt/model.bin"], "tts": [], "vad": ["onnx/model.onnx"], "turn": ["turn/model.onnx"]}, "tts_languages": []}'
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, recognition_found), (503, b"")]):
+  a.post_start_checks("whisper-recognition", "test-key", recognition_rt)
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, voice_found)]):
+  raises("a recognition-only runtime rejects a server advertising speech",
+         lambda: a.post_start_checks("whisper-recognition", "test-key", recognition_rt), "exposed speech")
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, recognition_found), (200, b"")]):
+  raises("a recognition-only runtime rejects a server responding to speech requests",
+         lambda: a.post_start_checks("whisper-recognition", "test-key", recognition_rt), "did not reject speech")
 voice_cat = SimpleNamespace(root=str(repo), recipes={"model": recipe, "parakeet-kokoro-voice": voice_rec},
                             runtimes={"server": runtime, "voice-lite": voice_rt}, best=voice_best)
 cpu_best_rid, _, _, cpu_best_gpu = a.resolve_best(voice_cat, cpu_only_profile, field="voice")
@@ -3353,6 +3429,48 @@ with tempfile.TemporaryDirectory() as evidence:
   check("language evidence must match the recipe's weights", any("spoken-language" in e for e in run_validation()))
   evidence_path.write_text(lid_evidence.replace('language_id_unit = "reply"', 'language_id_unit = "clause"'))
   check("language evidence classifies complete replies", any("spoken-language" in e for e in run_validation()))
+recognition_recipe = dict(voice_rec, runtime="voice-recognition", voice_languages=["ja"], artifacts=voice_rec["artifacts"][:2])
+recognition_best = {"class": [{"gpu": "cpu", "ram_class": 32, "voice": {"ja": ["whisper-recognition"]}}]}
+with tempfile.TemporaryDirectory() as evidence:
+  evidence_path = Path(evidence) / recognition_recipe["hardware"][0]["measured"]
+  evidence_path.parent.mkdir()
+  split, samples, digest = a.VOICE_FLEURS_TEST["ja"]
+  stt_evidence = (
+    f'recipe = "whisper-recognition"\nimage = "{recognition_rt["image"]}"\n'
+    '[machine]\ngpu = "cpu"\n[voice]\nlanguage = "ja"\nspeech_available = false\n'
+    f'stt_split = "{split}"\nstt_samples = {samples}\nstt_revision = "{a.VOICE_FLEURS_REVISION}"\n'
+    f'stt_sha256 = "{digest}"\nstt_metric = "cer"\nstt_error = 0.15\nstt_p50_ms = 340.0\nstt_p90_ms = 520.0\n'
+    + "".join(f'[[artifacts]]\nrepo = "{pin["repo"]}"\nrevision = "{pin["revision"]}"\n'
+              for pin in recognition_recipe["artifacts"])
+  )
+  check_stt = lambda: a.validate_best(recognition_best, {"whisper-recognition": recognition_recipe},
+                                      evidence, {"voice-recognition": recognition_rt})
+  evidence_path.write_text(stt_evidence)
+  check("recognition-only accepts the pinned complete Japanese FLEURS test split", not check_stt())
+  for label, source, invalid in (
+    ("another image", recognition_rt["image"], recognition_rt["image"][:-1] + "0"),
+    ("another GPU", 'gpu = "cpu"', 'gpu = "nvidia-gb10"'),
+    ("another locale", 'language = "ja"', 'language = "ko"'),
+    ("another dataset revision", a.VOICE_FLEURS_REVISION, "0" * 40),
+    ("another file hash", digest, "0" * 64),
+    ("another split", f'stt_split = "{split}"', 'stt_split = "de_de"'),
+    ("an incomplete split", f"stt_samples = {samples}", f"stt_samples = {samples - 1}"),
+    ("a non-integer count", f"stt_samples = {samples}", f"stt_samples = {samples}.0"),
+    ("the wrong metric", 'stt_metric = "cer"', 'stt_metric = "wer"'),
+    ("a negative error rate", "stt_error = 0.15", "stt_error = -0.1"),
+    ("an error rate of one", "stt_error = 0.15", "stt_error = 1"),
+    ("zero latency", "stt_p50_ms = 340.0", "stt_p50_ms = 0"),
+    ("reversed latency percentiles", "stt_p90_ms = 520.0", "stt_p90_ms = 300.0"),
+    ("non-finite latency", "stt_p90_ms = 520.0", "stt_p90_ms = inf"),
+    ("advertised speech", "speech_available = false", "speech_available = true"),
+  ):
+    evidence_path.write_text(stt_evidence.replace(source, invalid, 1))
+    check(f"recognition-only rejects {label}", any("recognition measurement" in e for e in check_stt()))
+  wrong_parquet = Path(evidence) / f"{split}.parquet"
+  wrong_parquet.write_bytes(b"invalid FLEURS input")
+  raises("benchmark rejects an unpinned parquet before parsing",
+         lambda: bench.bench_voice_recognition("whisper-recognition", "test-key", "ja", str(wrong_parquet)),
+         "does not match FLEURS revision")
 localized_gpu = dict(voice_rec, name="Danish GPU", runtime=recipe["runtime"], voice_languages=["da"],
                      variant=[{"peak_ram_gib": 8192, "peak_gpu_gib": 8192}])
 gpu_voice_class = dict(entry, voice={"da": ["danish-gpu"]})

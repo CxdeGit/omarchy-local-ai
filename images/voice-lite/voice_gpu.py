@@ -9,14 +9,15 @@ import torch
 
 def require_gpu():
   if not torch.cuda.is_available():
-    raise RuntimeError("Danish GPU Voice requires a CUDA or ROCm device")
+    raise RuntimeError("GPU Voice requires a CUDA or ROCm device")
 
 
-class EddaSTTEngine:
-  def __init__(self, directory: Path) -> None:
+class WhisperGPU:
+  def __init__(self, directory: Path, language: str) -> None:
     from transformers import pipeline
 
     require_gpu()
+    self.language = language
     self.files = sorted(str(path) for path in directory.iterdir() if path.is_file())
     self._pipeline = pipeline(
       "automatic-speech-recognition", model=str(directory), device="cuda",
@@ -31,7 +32,7 @@ class EddaSTTEngine:
     with self._lock, torch.inference_mode():
       result = self._pipeline(
         {"raw": samples, "sampling_rate": sample_rate},
-        generate_kwargs={"language": "da", "task": "transcribe", "num_beams": 5},
+        generate_kwargs={"language": self.language, "task": "transcribe", "num_beams": 5},
       )
     text = str(result["text"]).strip()
-    return text, "da" if text else ""
+    return text, self.language if text else ""

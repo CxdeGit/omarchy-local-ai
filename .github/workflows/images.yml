@@ -86,10 +86,10 @@ jobs:
               names=$all
             else
               names=$(sed -n 's#^images/\([^/]*\)/.*#\1#p' <<<"$changed" | sort -u)
-              if grep -Eq '^images/voice-lite/(voice-server|voice_gpu\.py|gpu-requirements\.txt)$' <<<"$changed"; then
+              if grep -Eq '^images/voice-lite/(voice-server|voice_gpu\.py|gpu-requirements\.txt|kokoro-requirements\.txt)$' <<<"$changed"; then
                 names=$(printf '%s\n' "$names" voice-cuda voice-rocm | sort -u)
               fi
-              if grep -Eq '^images/voice-lite/(voice-server|voice_cpu\.py)$' <<<"$changed"; then
+              if grep -Eq '^images/voice-lite/(voice-server|voice_cpu\.py|kokoro-requirements\.txt)$' <<<"$changed"; then
                 names=$(printf '%s\n' "$names" voice-danish-cpu | sort -u)
               fi
             fi
@@ -292,6 +292,23 @@ jobs:
             ! VOICE_API_KEY=wrong voice-server --health-check http://127.0.0.1:8086/health
             VOICE_API_KEY=right voice-server --health-check http://127.0.0.1:8086/health
             python3 /smoke_test.py'
+
+      - name: Check Japanese and Mandarin phonemizers with no network and a read-only root
+        if: matrix.name == 'voice-danish-cpu' || matrix.name == 'voice-cuda' || matrix.name == 'voice-rocm'
+        env:
+          TAG: ${{ steps.name.outputs.tag }}
+        run: |
+          python=python3
+          if [[ '${{ matrix.name }}' == voice-danish-cpu ]]; then python=/opt/venv/bin/python3; fi
+          podman run --rm -i --network none --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint "$python" "$TAG" - <<'PY'
+          from misaki.ja import JAG2P
+          from misaki.zh import ZHG2P
+
+          for g2p, sentence in [(JAG2P(), "こんにちは。"), (ZHG2P(), "你好。")]:
+              phonemes, _ = g2p(sentence)
+              assert phonemes and phonemes.strip(), sentence
+          PY
 
       # The Vulkan images run on AMD and Intel GPUs alike, through Mesa's RADV and ANV.
       - name: Check the image carries Mesa's AMD and Intel drivers

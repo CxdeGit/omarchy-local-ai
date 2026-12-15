@@ -34,12 +34,13 @@ substitution inside the container; installation warns that local process listing
 can expose it. Post-start checks require the server to reject an unauthenticated
 request, accept the key and serve the recipe: for an OpenAI runtime (`api = "openai"`, the
 default) `/v1/models` advertises the recipe ID; for stable-diffusion.cpp's sd-server
-(`api = "sdcpp"`), which lists no recipe ID, `/sdcpp/v1/models/status` reports `state: "ready"`;
+(`api = "sdcpp"`), which lists no recipe ID, `/sdcpp/v1/models/status` reports `state: "ready"` or `state: "configured"` with `origin: "command_line"` on builds that load the startup model on demand;
 for acestep.cpp's ace-server (`api = "acestep"`), which loads a model only when asked for a
 song, `/props` lists every model a song takes; for Stable Audio 3's sa3-server (`api = "sa3"`),
 `/props` likewise lists its DiT, decoder, text encoder and tokenizer; for voice servers
 (`api = "voice"`), `/props` lists all four required model parts: speech-to-text (`stt`),
 text-to-speech (`tts`), voice activity detection (`vad`) and turn detection (`turn`).
+A recognition-only Voice runtime (`api = "voice-recognition"`) needs STT, VAD and turn detection. Its `/props` response lists an empty `tts_languages` array and no TTS model. A localized recommendation needs a recognition measurement for its exact image and GPU.
 A failed activation stops
 the new unit and restores that recipe's previous unit and running state.
 
@@ -340,3 +341,5 @@ for the long prompt. For an image model it times a warmup and three 1024×1024 i
 `/v1/images/generations` at the recipe's default steps, keeping the median, and the GPU memory
 at its peak. Measurements remain catalog evidence; the benchmark tool
 and prompt corpus do not need to be installed.
+
+Voice uses `--voice-fleurs` with a local parquet test split for end-of-utterance latency and recognition error. The benchmark uses WER for alphabetic locales and CER for Japanese, Korean and Mandarin. For a recipe that speaks, use `--voice-replies` and the pinned language classifier with `--voice-language-id-cache`. With both inputs, the benchmark also transcribes the complete rendered replies to measure round-trip error.

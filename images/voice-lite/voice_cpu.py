@@ -1,4 +1,4 @@
-"""The Danish Whisper Small INT8 runtime."""
+"""Whisper speech recognition on the CPU."""
 
 from pathlib import Path
 import threading
@@ -7,9 +7,11 @@ import numpy as np
 from faster_whisper import WhisperModel
 
 
-class DanishWhisperSTTEngine:
-  def __init__(self, directory: Path, threads: int) -> None:
+class WhisperCPU:
+  def __init__(self, directory: Path, threads: int, language: str, beams: int) -> None:
     self.files = sorted(str(path) for path in directory.iterdir() if path.is_file())
+    self.language = language
+    self.beams = beams
     self._model = WhisperModel(
       str(directory), device="cpu", compute_type="int8", cpu_threads=min(threads, 4),
       local_files_only=True,
@@ -27,7 +29,7 @@ class DanishWhisperSTTEngine:
       samples = resample_poly(samples, 16000 // divisor, sample_rate // divisor)
     with self._lock:
       segments, _ = self._model.transcribe(
-        samples, language="da", beam_size=1, condition_on_previous_text=False,
+        samples, language=self.language, beam_size=self.beams, condition_on_previous_text=False,
       )
       text = " ".join(segment.text.strip() for segment in segments).strip()
-    return text, "da" if text else ""
+    return text, self.language if text else ""

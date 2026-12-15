@@ -262,6 +262,21 @@ def _check_kokoro_cuda_recovery(m, engine) -> None:
 def main() -> None:
   m = _load_voice_server()
 
+  # An explicit CLI setting must respect both the quota and affinity caps.
+  for affinity, cpu_max, expected in [(8, "400000 100000", 4), (4, "max 100000", 4), (8, "max 100000", 6)]:
+    with (
+      patch.object(m.os, "sched_getaffinity", return_value=set(range(affinity))),
+      patch.object(m, "Path") as path,
+      patch.object(m, "VoiceEngine") as engine_factory,
+      patch.object(m, "VoiceHTTPServer"),
+      patch.object(m.signal, "signal"),
+      patch.object(m.sys, "argv", ["voice-server", "--models=/models", "--threads=6"]),
+      patch.dict(os.environ, {"VOICE_API_KEY": "smoke-key"}),
+    ):
+      path.return_value.read_text.return_value = cpu_max
+      assert m.main() == 0
+      assert engine_factory.call_args.kwargs["threads"] == expected
+
   # 1. Audio helpers & espeak-ng inline punctuation (preserving numbers & abbreviations)
   ipa = m.phonemize_with_espeak("Hello, how are you? Goodbye.")
   assert "," in ipa and "?" in ipa and ipa.index(",") < ipa.index("?") < ipa.rindex("."), repr(ipa)
