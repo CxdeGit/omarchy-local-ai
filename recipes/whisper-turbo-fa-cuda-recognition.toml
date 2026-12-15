@@ -8,10 +8,6 @@ voice_languages = ["fa"]
 args = ["--stt", "whisper-gpu", "--stt-language", "fa", "--tts", "none", "--tts-language", "fa"]
 
 [[hardware]]
-gpu = "nvidia-rtx4090"
-measured = "measurements/whisper-turbo-fa-cuda-recognition-rtx4090.toml"
-
-[[hardware]]
 gpu = "nvidia-gb10"
 measured = "measurements/whisper-turbo-fa-cuda-recognition-gb10.toml"
 
