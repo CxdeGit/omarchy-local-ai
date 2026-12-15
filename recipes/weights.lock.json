@@ -2753,6 +2753,55 @@
         "size": 20433
       }
     ],
+    "cruqAI/svara-whisper-small-hi-ct2@5d98a21df6500ff13f0c723e294f135512bca82f": [
+      {
+        "git_oid": "8606817b07010a84414f2f2048d474cc01151c41",
+        "path": "README.md",
+        "sha256": "13445176f3d96fa993f3751a89f520c8a7efff49a3a56d6b43a2c4cbee5d22c9",
+        "size": 1109
+      },
+      {
+        "git_oid": "e5047537059bd8f182d9ca64c470201585015187",
+        "path": "config.json",
+        "sha256": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
+        "size": 2370
+      },
+      {
+        "path": "model.bin",
+        "sha256": "e02fe041090810c9aba596ab130040d6ef33c88a48220047085994b50b3a4a4a",
+        "size": 248203797
+      },
+      {
+        "git_oid": "01a3a7c9bbc899073f10e97dd4cf733b7df40fc3",
+        "path": "preprocessor_config.json",
+        "sha256": "a12b266f7d5c5ce7fc0ead2bbec137589d59845488853d800003d40d3d5d4a7d",
+        "size": 314
+      },
+      {
+        "git_oid": "8f4a2ece16dab84436c57d685719ddd2e6a9927c",
+        "path": "processor_config.json",
+        "sha256": "8c648fa85aafc59a07435ed751322499bd4238b819ca9200ddd2b5ba4df50e68",
+        "size": 409
+      },
+      {
+        "git_oid": "7e30a8ca85fc59e4ce975a4e6d488771714891fb",
+        "path": "tokenizer.json",
+        "sha256": "7b469ff15eb7816315aa45eec391f5943d639b9d73d110f5c003df5192fd54e3",
+        "size": 3930494
+      },
+      {
+        "git_oid": "3a76e5e5eb15f4cf363ce2b51dc4aa5f60843a36",
+        "path": "tokenizer_config.json",
+        "sha256": "e9c3e19d4e850b31a91cec4d1ca6307f09e2039ea690ea9bd7042d35fb31f53e",
+        "size": 2113
+      },
+      {
+        "git_oid": "4f1403081291fea94e565ed322786d6e7d89246d",
+        "path": "vocabulary.json",
+        "sha256": "5ad28279db5e546349708b9a74736e2c018737ac5a600f1048f1f26c99b85b47",
+        "size": 1068103
+      }
+    ],
     "csukuangfj/kokoro-multi-lang-v1_0@f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b": [
       {
         "path": "model.onnx",
