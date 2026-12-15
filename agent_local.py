@@ -3368,9 +3368,9 @@ STATUS_PATHS = {"sdcpp": "/sdcpp/v1/models/status", **dict.fromkeys(PROPS_PARTS,
 
 def post_start_checks(rid, key, runtime=None):
   """The server just started must refuse a request without the key, accept the key and serve
-  this recipe: by its OpenAI model list naming the recipe id, for sd-server by its loaded
-  model reporting ready, or for ace-server / sa3-server / voice-server by its finding every
-  model its kind requires."""
+  this recipe: by its OpenAI model list naming the recipe id, for sd-server by reporting
+  a ready model or accepting the startup model for on-demand loading, or for ace-server /
+  sa3-server / voice-server by its finding every model its kind requires."""
   api = (runtime or {}).get("api", "openai")
   sdcpp = api == "sdcpp"
   base = f"http://127.0.0.1:{port_for(rid)}{STATUS_PATHS[api]}" if api in STATUS_PATHS else f"{endpoint(rid)}/models"
@@ -3382,10 +3382,12 @@ def post_start_checks(rid, key, runtime=None):
     raise LocalError(f"The server answered {status or 'nothing'} with the key")
   if sdcpp:
     try:
-      state = json.loads(body).get("state")
+      model_status = json.loads(body)
+      state = model_status.get("state")
+      configured = state == "configured" and model_status.get("origin") == "command_line"
     except (ValueError, AttributeError):
-      state = None
-    if state != "ready":
+      state, configured = None, False
+    if state != "ready" and not configured:
       raise LocalError(f"Port {port_for(rid)} reports its image model {state or 'in an unknown state'}, not ready")
     return
   if api in PROPS_PARTS:

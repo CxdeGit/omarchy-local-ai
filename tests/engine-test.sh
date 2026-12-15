@@ -54,6 +54,50 @@ def raises(name, fn, message=""):
   check(name, False, "expected LocalError")
 
 
+# The launchers put the key in /tmp on a read-only root. Exercise them without a
+# GPU, substituting only the container's tmpfs path and the TensorFold binary.
+launchers_exercised = 0
+for folder, launcher_name, server, key_name in (
+  ("sdcpp-cuda", "sdcpp-serve", "sd-server", "SD_API_KEY"),
+  ("sdcpp-cuda-x86", "sdcpp-serve", "sd-server", "SD_API_KEY"),
+  ("stable-audio-3-vulkan", "sa3-serve", "sa3-server", "SA3_API_KEY"),
+  ("tensorfold-inkling2-small", "tensorfold-serve", "tensorfold-native", "TENSORFOLD_API_KEY"),
+):
+  launcher = Path(os.environ["ENGINE_ROOT"]) / "images" / folder / launcher_name
+  if not launcher.is_file():
+    continue
+  launchers_exercised += 1
+  with tempfile.TemporaryDirectory() as temporary:
+    tmp = Path(temporary)
+    stub = tmp / server
+    stub.write_text("#!/bin/sh\n" + f'test -z "${{{key_name}+set}}${{OMARCHY_LOCAL_KEY+set}}" || exit 99\n'
+                    + 'printf "%s\\0" "$@"\n')
+    stub.chmod(0o700)
+    script = tmp / launcher_name
+    script.write_text(launcher.read_text().replace("/tmp/", f"{tmp}/").replace(
+      "/opt/tensorfold/native/bin/tensorfold-native", str(stub)))
+    env = {"PATH": f"{tmp}:{os.defpath}", "OMARCHY_LOCAL_KEY": "engine-fixture"}
+    args = ["--name", "a model"]
+    command = ["/bin/sh", str(script), *args]
+    for label, extra in (("a missing", {}), ("an empty", {key_name: ""})):
+      refused = subprocess.run(command, env={**env, **extra}, capture_output=True)
+      check(f"{folder} refuses {label} head key before exec", refused.returncode not in (0, 99))
+    head = subprocess.run(command, env={**env, key_name: "fixture"}, capture_output=True)
+    forwarded = head.stdout.decode().rstrip("\0").split("\0")
+    check(f"{folder} forwards arguments and clears key variables", head.returncode == 0
+          and forwarded[:-1] == [*args, "--api-key-file"])
+    key_file = Path(forwarded[-1])
+    check(f"{folder} writes the key below the container tmpfs", key_file.parent == tmp)
+    check(f"{folder} writes the key with mode 0600", key_file.stat().st_mode & 0o777 == 0o600,
+          oct(key_file.stat().st_mode & 0o777))
+    check(f"{folder} preserves the key text", key_file.read_text().removesuffix("\n") == "fixture")
+    if server == "tensorfold-native":
+      peer = subprocess.run(command, env={**env, "TF_INKLING2_RANK": "1"}, capture_output=True)
+      check(f"{folder} starts the peer without a key", peer.returncode == 0
+            and peer.stdout.decode().rstrip("\0").split("\0") == args)
+check("at least one runtime launcher is exercised", launchers_exercised > 0)
+
+
 runtime = {
   "image": "registry.example/test/server@sha256:" + "a" * 64,
   "tier": "third-party", "review": "reviews/server.toml", "port": 8080,
@@ -3090,14 +3134,17 @@ with patch.object(a, "resolve_remote", return_value=image_remote):
 with patch.object(a, "load_remotes", return_value={"spark": {"host": "spark"}}), patch.object(a, "load_network", return_value={"hosts": {}, "models": {"spark/picture": image_remote}}):
   check("nor is it one of pi's providers", a.remote_targets() == [])
 
-# sd-server lists no recipe id: it's ready when its model status, asked with the key, says so.
+# sd-server checks the status of the startup model, which newer builds load on demand.
 status_url = f"http://127.0.0.1:{a.port_for('picture')}/sdcpp/v1/models/status"
 with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"state": "ready", "model": "sd-cpp-local"}')]) as http:
   a.post_start_checks("picture", "test-key", sd_rt)
 check("an sd-server is checked by its model status, without and then with the key",
       [call.args for call in http.call_args_list] == [(status_url,), (status_url, "test-key")], repr(http.call_args_list))
+with patch.object(a, "http_status", side_effect=[(401, b""), (200, b'{"state": "configured", "origin": "command_line"}')]):
+  a.post_start_checks("picture", "test-key", sd_rt)
 for name, answers, message in (("that answers without the key", [(200, b'{"state": "ready"}')], "doesn't enforce its key"),
                                ("whose model isn't ready", [(401, b""), (200, b'{"state": "loading"}')], "loading, not ready"),
+                               ("without the startup model", [(401, b""), (200, b'{"state": "configured"}')], "configured, not ready"),
                                ("that answers no status", [(401, b""), (200, b"not json")], "unknown state")):
   with patch.object(a, "http_status", side_effect=answers):
     raises(f"an sd-server {name} is refused", lambda: a.post_start_checks("picture", "test-key", sd_rt), message)
