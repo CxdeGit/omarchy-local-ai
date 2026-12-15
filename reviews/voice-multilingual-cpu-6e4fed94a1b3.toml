@@ -20,4 +20,5 @@ checked = [
   "Czech Piper Jirka uses the CC0 Open Home Foundation recordings and the CC BY 4.0 Hi-Fi TTS reader 92 base. It passed all 24 complete Czech replies and round-trip recognition on Panther Lake.",
   "Estonian News uses CC BY recordings and Hungarian Berta uses CC0 recordings, both with the CC BY 4.0 Hi-Fi TTS reader 92 base. Finnish Harri uses CC0 recordings and the CC0 Flemish rdh base. These full-precision Piper endpoints passed all 24 language checks and round-trip recognition on Panther Lake. Croatian recognition advertised no speech and returned 503 for synthesis.",
   "Romanian Mihai and Russian Denis use CC0 recordings and the CC0 Flemish rdh base. Slovak Lili uses CC0 recordings and the CC BY 4.0 Hi-Fi TTS reader 92 base. Each full-precision Piper endpoint passed all 24 language checks and round-trip recognition on Panther Lake.",
+  "Ukrainian TTS was trained from scratch on CC0 recordings. The full-precision Piper endpoint passed all 24 complete Ukrainian reply checks and round-trip recognition on Panther Lake.",
 ]

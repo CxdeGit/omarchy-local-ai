@@ -2332,6 +2332,49 @@
         "size": 1068103
       }
     ],
+    "OmiKhan/bangla-asr-whisper-medium-distil@652bfef901b961ef9c7857e44578ec3a92d20ac3": [
+      {
+        "git_oid": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+        "path": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "size": 11358
+      },
+      {
+        "git_oid": "7ae1dc64d74f32cb970d3bc9f0e1695a58e2e854",
+        "path": "README.md",
+        "sha256": "7329e1f1b09d6f7dd45253b20cfcfa498f66ab5403e5b1c98865cfbc6e338634",
+        "size": 7918
+      },
+      {
+        "git_oid": "5f90443799d1251a932fe9b1c04948ebb83e3919",
+        "path": "config.json",
+        "sha256": "7142519c7720e8d8e93bc8885db0bdd0f4c72de5df1c9739587d286b960707b0",
+        "size": 1313
+      },
+      {
+        "git_oid": "58862b1563705eca300f0c6083585e18e956ce18",
+        "path": "generation_config.json",
+        "sha256": "3d5f72957df1388c571f86f9c0686bfc7c2ceda46b1a267f3f8db89ca14e035f",
+        "size": 2542
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "3e43d4f6802f43f2ad9cb89a88089aee10b053f15199f4e7bbca0e1be55ab135",
+        "size": 1711916448
+      },
+      {
+        "git_oid": "8f4a2ece16dab84436c57d685719ddd2e6a9927c",
+        "path": "processor_config.json",
+        "sha256": "8c648fa85aafc59a07435ed751322499bd4238b819ca9200ddd2b5ba4df50e68",
+        "size": 409
+      },
+      {
+        "git_oid": "d8f88dbc8ed53517b5b1aced2222503b4b394c83",
+        "path": "tokenizer.json",
+        "sha256": "f02df3d916779576f7bab77e5cab63a697da50d19ae61767a681b9aca7b0b6d8",
+        "size": 2104154
+      }
+    ],
     "PrunaAI/P-H3-Image-Comfy@44a0fb73f299da1bb715bdb5ff59ce3fd3c6f543": [
       {
         "path": "text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors",
@@ -2702,6 +2745,14 @@
         "size": 5033
       }
     ],
+    "bengaliAI/tugstugi_bengaliai-regional-asr_whisper-medium@76cce9a874e8752d561a7aff28f01383df270db4": [
+      {
+        "git_oid": "0154161713606346193a0224e567ecae78c55540",
+        "path": "tokenizer_config.json",
+        "sha256": "b40d57e80983087b1695095c93f680d8826a0982335434d4946d1eb4d106a425",
+        "size": 20433
+      }
+    ],
     "csukuangfj/kokoro-multi-lang-v1_0@f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b": [
       {
         "path": "model.onnx",
@@ -2956,6 +3007,79 @@
         "path": "Inkling-2-Mini-DFlash2-Q4_K_M.gguf",
         "sha256": "f98480a6cbfedb7e10edf4821e380b5764ab53951858ea685c69533f782df21a",
         "size": 299939136
+      }
+    ],
+    "navai-uz/whisper-small-uzbek@4b432caf21c2752bca3384b5df1d41cf0da2801d": [
+      {
+        "git_oid": "4256d9731fa6db5a58a549e9fa6e4ee30a2f0404",
+        "path": "LICENSE",
+        "sha256": "e4141598cf0d80d69d0d8ee3db927b7fefbf95a3605e17d4cfcb2052100de3ee",
+        "size": 582
+      },
+      {
+        "git_oid": "e556d828498f3fa9173835d89ae5e5f4af391a3d",
+        "path": "NOTICE",
+        "sha256": "76f3c46de52adb775cafe9d0dfffd686cc715ed3fbea6de4824a0bcd50899268",
+        "size": 2861
+      },
+      {
+        "git_oid": "e3d256c988462aa153dcabe2aa38b8e9b436c06f",
+        "path": "added_tokens.json",
+        "sha256": "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1",
+        "size": 34604
+      },
+      {
+        "git_oid": "b1534455c57ce683681571693109be9c59c138d6",
+        "path": "config.json",
+        "sha256": "d92d447b0e06f5371ee05172cf381315f915b5b43d0251eea67a6dadc7231311",
+        "size": 1230
+      },
+      {
+        "git_oid": "f31dcb22c58258f4dc781b57f9187350e7580dfd",
+        "path": "generation_config.json",
+        "sha256": "6da11c78f29763cda0d1abb6306d733629a873d5c069232e3dc0b67f4ee02c14",
+        "size": 3047
+      },
+      {
+        "git_oid": "6038932a2a1f09a66991b1c2adae0d14066fa29e",
+        "path": "merges.txt",
+        "sha256": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+        "size": 493869
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "3662e1baf3a9bc9a3b3df9bb75060c99708f8c461df19e0e3acd80ae6814411e",
+        "size": 966995080
+      },
+      {
+        "git_oid": "dd6ae819ad738ac1a546e9f9282ef325c33b9ea0",
+        "path": "normalizer.json",
+        "sha256": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+        "size": 52666
+      },
+      {
+        "git_oid": "d7c5b1dfd466c815664b16139e8f605620d22e4e",
+        "path": "preprocessor_config.json",
+        "sha256": "994838f1fa6462c8b9b3c90edada831f11f3dd8b4664634e18f4694d005c9dbf",
+        "size": 356
+      },
+      {
+        "git_oid": "bf69932dca4b3719b59fdd8f6cc1978109509f6c",
+        "path": "special_tokens_map.json",
+        "sha256": "e67ae3a0aaa99abcd9f187138e12db1f65c16a14761c50ef10eef2c174a7a691",
+        "size": 2194
+      },
+      {
+        "git_oid": "3ae24e088bb83a2aaa76a3bf6e3f1cef13e78b53",
+        "path": "tokenizer_config.json",
+        "sha256": "21a4fc0483c14b87f4e0bbc177a9a357479bfa7c95aaf21ad53d71e9c5afafb9",
+        "size": 282713
+      },
+      {
+        "git_oid": "90e797dd4fd05d9dea443d702ca06be2463c5f2f",
+        "path": "vocab.json",
+        "sha256": "50d6a919f0a0601d56a04eb583c780d18553aa388254ba3158eb6a00f13e2c1a",
+        "size": 1036584
       }
     ],
     "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-LiLiCorr@4c6a5613b6d887194a3a5493e3a18a5b3930bb86": [
@@ -3556,6 +3680,14 @@
         "size": 1036558
       }
     ],
+    "openai/whisper-small@973afd24965f72e36ca33b3055d56a652f456b4d": [
+      {
+        "git_oid": "d13b786c04765fb1a06492b53587752cd67665ea",
+        "path": "tokenizer_config.json",
+        "sha256": "2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce",
+        "size": 282683
+      }
+    ],
     "pipecat-ai/smart-turn-v3@f766f81d3cfdf7737ac64aad813d91bbfd56bf93": [
       {
         "path": "smart-turn-v3.2-cpu.onnx",
@@ -3597,6 +3729,23 @@
         "path": "bg/bg_BG/dimitar/medium/bg_BG-dimitar-medium.onnx.json",
         "sha256": "5e604812cfc68864643ae2b76bdfaea24142afb21f1830f099f2362a3280d514",
         "size": 6107
+      },
+      {
+        "git_oid": "e3ca93f47de3c89608b3f676db37f586777c302c",
+        "path": "bn/bn_BD/google/medium/MODEL_CARD",
+        "sha256": "9f50140a18a684ea06ffe273388b211736d0aa7569d341bf8245acb8b5846ec4",
+        "size": 2551
+      },
+      {
+        "path": "bn/bn_BD/google/medium/bn_BD-google-medium.onnx",
+        "sha256": "825dd8c2315957e0287a14b9744eca1852a688bc369ae33cf8d005b28d9e4ab1",
+        "size": 76782515
+      },
+      {
+        "git_oid": "c3106c5a937ddeb9ddb244b1e5787617bddda4eb",
+        "path": "bn/bn_BD/google/medium/bn_BD-google-medium.onnx.json",
+        "sha256": "d33f871f293f8351498884ee61b23eba39daf92e760e997d7532d819258788fb",
+        "size": 6556
       },
       {
         "git_oid": "b9a868d1f4188d0be2b6608c1cf33e860b308291",
@@ -4168,6 +4317,43 @@
         "path": "model.safetensors",
         "sha256": "67fc76d68dc5a9415511a4f394ef744d67510cd20e93b37cc2cc7d28e4bab65c",
         "size": 3848817896
+      }
+    ],
+    "zindagi-technologies/whisper-small-hindi@292b4b1b11fb7383405f269834b78a3ba19a03f5": [
+      {
+        "git_oid": "955c8779c033c74035673b7fd10aecf1c019bf0f",
+        "path": "README.md",
+        "sha256": "84ca25b4a2904fb7660225401b7e02399ea450cfd9406ea6e8605e44beac302b",
+        "size": 12471
+      },
+      {
+        "git_oid": "6c3156c639cec46a0539bf85fbebf57fd2009e8a",
+        "path": "config.json",
+        "sha256": "fbd6f6cc1c1f7382a17a8b74abf71d8ed54486925c322cf54f8628bf669935f1",
+        "size": 2190
+      },
+      {
+        "git_oid": "34c2d129ade13bee74a4e746f017a7ceff16eba7",
+        "path": "generation_config.json",
+        "sha256": "536aa3e7cdcb010c171609f99d12e912dda1e1d46eb592a750516bea2adb11d2",
+        "size": 4655
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "e78339cfa00a7d61592c1c82db6cbc783c8c0354e975cebe884add3efe148bed",
+        "size": 966995080
+      },
+      {
+        "git_oid": "8f4a2ece16dab84436c57d685719ddd2e6a9927c",
+        "path": "processor_config.json",
+        "sha256": "8c648fa85aafc59a07435ed751322499bd4238b819ca9200ddd2b5ba4df50e68",
+        "size": 409
+      },
+      {
+        "git_oid": "5e8298979822834dbcad4bf74e61fe7923061961",
+        "path": "tokenizer.json",
+        "sha256": "498145f837e1244bead1ed9ab268f6f062a9b39a38181e35d25c24a1db12f8a8",
+        "size": 3931230
       }
     ]
   },
