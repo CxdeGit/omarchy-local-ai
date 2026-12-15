@@ -3886,6 +3886,23 @@
         "path": "uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx.json",
         "sha256": "4e96e72917ca9b94edc77d6ccfee03a73f450ba2fc1ca93c2e562bc014e5aa55",
         "size": 2002
+      },
+      {
+        "git_oid": "f43ee8680e4a14a8f2b8967d9511c868ab0cdbb9",
+        "path": "vi/vi_VN/vais1000/medium/MODEL_CARD",
+        "sha256": "30ddb0c918c28fea1af865c7b2e0b23b77a938734e5db8e667dc50b3b80e9993",
+        "size": 538
+      },
+      {
+        "path": "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx",
+        "sha256": "0567643f67b8329a46b3f0b549befc58e1e7e21ef558677768068d23a41d8471",
+        "size": 63221984
+      },
+      {
+        "git_oid": "69c398d741f9797dd41ed1f8c6a222d1dca912ef",
+        "path": "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx.json",
+        "sha256": "19240ab1eb13e5eb9c7dd00f9d1de5db08ff88d591c5008cbd24f1a25f51e13a",
+        "size": 6197
       }
     ],
     "stabilityai/stable-audio-3-optimized@30cb2644da54bfa63275d1bc7f1fa67fc718680f": [
