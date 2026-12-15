@@ -17,4 +17,5 @@ checked = [
   "Korean Whisper Small and Portuguese Parakeet also passed recognition-only acceptance on Panther Lake. The endpoint advertised no TTS and returned 503 for synthesis in both cases.",
   "Italian Piper Paola uses CC0 recordings and the Hi-Fi TTS reader 92 base under CC BY 4.0. The CPU endpoint passed all 24 complete Italian reply language checks.",
   "Wave 2 endpoints repeated read-only root, denied network egress, mounted-key 401/200 and clean SIGTERM checks on Panther Lake. Full-precision Piper ClArTTS uses CC BY 4.0 recordings and a CC0 Flemish rdh base. Dimitar uses CC0 recordings and the same base. Both passed 24 complete-reply language checks and round-trip recognition. The pinned MODEL_CARD supplies training attribution.",
+  "Czech Piper Jirka uses the CC0 Open Home Foundation recordings and the CC BY 4.0 Hi-Fi TTS reader 92 base. It passed all 24 complete Czech replies and round-trip recognition on Panther Lake.",
 ]
