@@ -1610,6 +1610,55 @@ with patch.object(a, "write_unit_files"):
 check("removal drops a blob only a seed copy still links", not (store / "blobs/sha256/seeded").exists() and (seed / "seeded").read_text() == "seeded")
 check("removal keeps a blob another recipe links", (store / "blobs/sha256/kept").exists())
 
+# Switching languages frees only weights from the departing voice's manifest.
+catalog = a.load_catalog_dir(os.environ["ENGINE_ROOT"])
+de = "whisper-turbo-piper-de-cuda-voice"
+ja = "whisper-turbo-kokoro-ja-cuda-voice"
+lock = a.load_weight_lock(catalog.root)
+de_files, _ = a.build_artifacts(catalog.recipes[de], lock=lock, allow_hf=False)
+ja_files, _ = a.build_artifacts(catalog.recipes[ja], lock=lock, allow_hf=False)
+de_paths = {Path(a.blob_path(record)) for record in de_files}
+ja_paths = {Path(a.blob_path(record)) for record in ja_files}
+manifest = {
+  "recipe_id": de, "recipe": catalog.recipes[de], "files": de_files,
+  "image": catalog.runtimes[catalog.recipes[de]["runtime"]]["image"],
+}
+Path(a.models_dir()).mkdir(parents=True, exist_ok=True)
+Path(a.model_manifest_path(de)).write_text(json.dumps(manifest))
+for record in de_files:
+  blob = Path(a.blob_path(record))
+  blob.parent.mkdir(parents=True, exist_ok=True)
+  blob.write_bytes(b"weight")
+  model_file = store / "models" / de / record["dest"]
+  model_file.parent.mkdir(parents=True, exist_ok=True)
+  os.link(blob, model_file)
+unrelated = store / "blobs/sha256/unrelated"
+unrelated.write_bytes(b"cached")
+with patch.object(a, "load_catalog", return_value=catalog), patch.object(a, "machine_profile", return_value=profile), \
+     patch.object(a, "resolve_best", return_value=(ja, None, [], None)), patch.object(a, "unit_active", return_value=False), \
+     patch.object(a, "write_unit_files"), patch.object(a, "write_status"), patch.object(a, "refresh_list_cache"), \
+     patch.object(a.subprocess, "run") as podman:
+  with a.holding([de]):
+    raises("a language switch refuses to remove a voice while it is held",
+           lambda: a.cmd_remove(["--switch-voice-language", "de", "ja"]), "shared or in use")
+  with patch.object(a, "unit_active", return_value=True):
+    raises("a language switch refuses to remove a running voice even without a hold",
+           lambda: a.cmd_remove(["--switch-voice-language", "de", "ja"]), "is running")
+  fallback = dict(manifest, recipe=dict(manifest["recipe"], voice_languages=["en"]))
+  Path(a.model_manifest_path(de)).write_text(json.dumps(fallback))
+  check("an automatic desktop change keeps English available without an installed replacement",
+        a.cmd_remove(["--switch-voice-language", "en", "ja"]) == 0 and Path(a.model_manifest_path(de)).exists())
+  Path(a.model_manifest_path(de)).write_text(json.dumps(manifest))
+  a.begin_installing(de, manifest["recipe"])
+  check("a language switch removes the old manifest", a.cmd_remove(["--switch-voice-language", "de", "ja"]) == 0
+        and not Path(a.model_manifest_path(de)).exists())
+  check("a language switch clears an interrupted update's setup record", a.load_installing(de) is None)
+  check("a language switch removes the unused German runtime",
+        podman.call_args.args[0] == ["podman", "rmi", manifest["image"]])
+check("a language switch removes the departing voice's unique weights", all(not blob.exists() for blob in de_paths - ja_paths))
+check("a language switch caches the incoming voice's weights and leaves unrelated blobs alone",
+      all(blob.exists() for blob in de_paths & ja_paths) and unrelated.exists())
+
 # An interrupted removal leaves the model listed, so remove can finish it.
 Path(a.model_manifest_path("halfway")).parent.mkdir(parents=True, exist_ok=True)
 Path(a.model_manifest_path("halfway")).write_text(json.dumps({"files": []}))

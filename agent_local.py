@@ -6054,11 +6054,18 @@ def _remove_pull_tmp(setting_up):
 
 def cmd_remove(argv):
   parser = argparse.ArgumentParser(prog="omarchy models remove")
-  parser.add_argument("recipe")
+  target = parser.add_mutually_exclusive_group(required=True)
+  target.add_argument("recipe", nargs="?")
+  target.add_argument("--switch-voice-language", nargs=2, metavar=("FROM", "TO"),
+                      help="remove the old language's voice setups, preserving the new language's assets")
   parser.add_argument("--local-only", action="store_true", help="for a model across two machines: remove it here even if the other can't be reached")
   args = parser.parse_args(argv)
   catalog = load_catalog()
   profile = machine_profile()
+  if args.switch_voice_language:
+    if args.local_only or not all(VOICE_LANGUAGE_RE.fullmatch(code) for code in args.switch_voice_language):
+      parser.error("--switch-voice-language requires two language codes")
+    return remove_old_voices(catalog, profile, *args.switch_voice_language)
   rid = args.recipe
   if not ID_RE.match(rid):
     raise LocalError("Not a recipe id")
@@ -6091,45 +6098,96 @@ def cmd_remove(argv):
       refresh_list_cache(catalog, profile)
       say(f"Cancelled the setup of {rid}" + (f", freeing {gib(freed):.1f} GiB" if freed else ""))
       return 0
-    running = unit_active(rid)
-    size_gib = gib(sum(record.get("size", 0) for record in (manifest or {}).get("files", [])))
-    # Shown as removing until it's gone: the marker outlasts the stop below,
-    # whose hook would otherwise report the model as merely stopped.
-    expected = (expected_stop_seconds(rid) or 10 if running else 0) + size_gib * removal_rate()
-    if manifest:
-      write_atomic(removing_path(rid), f"{expected:.1f}\n")
-      write_status(catalog, profile)
-    started = time.time()
-    try:
-      if running:
-        say(f"Stopping {rid}")
-        stop_unit(rid)
-      deleting = time.time()
-      if manifest:
-        pair_remove(manifest, args.local_only)
-      result = _remove_files(rid)
-      # An update cancelled above leaves its progress and pull staging behind.
-      _remove_pull_tmp(load_installing(rid) or setting_up)
-      clear_installing(rid)
-      if size_gib > 1:
-        write_atomic(os.path.join(state_dir(), "removal_rate"), f"{(time.time() - deleting) / size_gib:.4f}\n")
-      # Only once everything else is gone: an interrupted removal leaves a
-      # model that status still lists and remove can finish.
-      if os.path.exists(model_manifest_path(rid)):
-        os.unlink(model_manifest_path(rid))
-      # A model set up again later starts out private.
-      if rid in shared_recipes():
-        save_shares(set(shared_recipes()) - {rid})
-    finally:
-      if os.path.exists(removing_path(rid)):
-        os.unlink(removing_path(rid))
-        # Also when interrupted: the panel would otherwise stay on Removing.
-        write_status(catalog, profile)
+    remove_model(catalog, profile, rid, manifest, setting_up, args.local_only)
   refresh_list_cache(catalog, profile)
   write_status(catalog, profile)
-  freed, images = result
-  say(f"Removed {rid} in {time.time() - started:.0f}s: {gib(freed):.1f} GiB of weights no other recipe uses" + (f", {len(images)} image(s)" if images else ""))
   return 0
+
+
+def _voice_matches(recipe, language):
+  base, _, region = language.partition("-")
+  codes = recipe.get("voice_languages", ["en"])
+  return (language in codes or base in codes
+          or (not region and any(code.startswith(base + "-") for code in codes)))
+
+
+def remove_old_voices(catalog, profile, previous, language):
+  with Lock(), contextlib.ExitStack() as stack:
+    targets = {}
+    shared = shared_recipes()
+    handles = []
+    voices = {rid: manifest for rid in known_models()
+              if manifest_kind(manifest := load_model(rid)) == "voice"}
+    has_replacement = any(_voice_matches(manifest["recipe"], language) for manifest in voices.values())
+    for rid, manifest in voices.items():
+      recipe = manifest["recipe"]
+      if not _voice_matches(recipe, previous) or _voice_matches(recipe, language):
+        continue
+      if _voice_matches(recipe, "en") and not has_replacement:
+        say(f"Keeping {rid} as an English fallback until a voice for {language} is installed")
+        continue
+      if unit_active(rid):
+        raise LocalError(f"{rid} is running. Stop it with 'omarchy models stop {rid}' before switching the Voice language.")
+      if rid in shared or not hold_exclusively(rid, handles):
+        raise LocalError(f"{rid} is shared or in use. Stop using or sharing it before switching the Voice language.")
+      stack.callback(handles[-1].close)
+      targets[rid] = manifest
+    if not targets:
+      return 0
+
+    keep_blobs, keep_images = set(), set()
+    try:
+      next_rid, _, _, _ = resolve_best(catalog, profile, field="voice", language=language)
+    except LocalError:
+      next_rid = None
+    if next_rid:
+      # Use the installed catalog's pins even when the next voice has not been set up.
+      recipe = catalog.recipes[next_rid]
+      files, _ = build_artifacts(recipe, lock=load_weight_lock(catalog.root), allow_hf=False)
+      keep_blobs = {blob_path(record) for record in files}
+      keep_images.add(catalog.runtimes[recipe["runtime"]]["image"])
+    for rid, manifest in targets.items():
+      remove_model(catalog, profile, rid, manifest, keep_blobs=keep_blobs, keep_images=keep_images)
+  refresh_list_cache(catalog, profile)
+  write_status(catalog, profile)
+  return 0
+
+
+def remove_model(catalog, profile, rid, manifest, setting_up=None, local_only=False, *,
+                 keep_blobs=None, keep_images=()):
+  running = unit_active(rid)
+  size_gib = gib(sum(record.get("size", 0) for record in (manifest or {}).get("files", [])))
+  # The marker outlasts the stop hook, which would otherwise report the model as stopped.
+  expected = (expected_stop_seconds(rid) or 10 if running else 0) + size_gib * removal_rate()
+  if manifest:
+    write_atomic(removing_path(rid), f"{expected:.1f}\n")
+    write_status(catalog, profile)
+  started = time.time()
+  try:
+    if running:
+      say(f"Stopping {rid}")
+      stopped = stop_unit(rid)
+      if stopped.returncode != 0:
+        raise LocalError(f"Couldn't stop {rid}: {stopped.stderr.strip()}")
+    deleting = time.time()
+    if manifest:
+      pair_remove(manifest, local_only)
+    result = _remove_files(rid, keep_blobs=keep_blobs, keep_images=keep_images)
+    # Clear setup state before unlinking the manifest so status cannot show a ghost install.
+    _remove_pull_tmp(load_installing(rid) or setting_up)
+    clear_installing(rid)
+    if size_gib > 1:
+      write_atomic(os.path.join(state_dir(), "removal_rate"), f"{(time.time() - deleting) / size_gib:.4f}\n")
+    if os.path.exists(model_manifest_path(rid)):
+      os.unlink(model_manifest_path(rid))
+    if rid in shared_recipes():
+      save_shares(set(shared_recipes()) - {rid})
+  finally:
+    if os.path.exists(removing_path(rid)):
+      os.unlink(removing_path(rid))
+      write_status(catalog, profile)
+  freed, images = result
+  say(f"Removed {rid} in {time.time() - started:.0f}s: {freed:,} bytes of weights freed" + (f", {len(images)} image(s)" if images else ""))
 
 
 def removing_path(rid):
@@ -6299,7 +6357,7 @@ def removal_rate():
     return 0.1
 
 
-def _remove_files(rid, setup_image=None):
+def _remove_files(rid, setup_image=None, *, keep_blobs=None, keep_images=()):
   write_unit_files(rid, None)
   for path in (error_path(rid), stop_seconds_path(rid), load_seconds_path(rid)):
     if os.path.exists(path):
@@ -6310,10 +6368,17 @@ def _remove_files(rid, setup_image=None):
   if ports.pop(rid, None) is not None:
     write_atomic(ports_path(), json.dumps(ports, indent=2, sort_keys=True) + "\n")
   manifest = load_model(rid)
+  survivors = [load_model(other) or {} for other in known_models() if other != rid]
+  candidates = None
+  if keep_blobs is not None:
+    referenced = {blob_path(record) for other in survivors for record in other.get("files", [])}
+    candidates = {blob_path(record) for record in manifest["files"]} - keep_blobs - referenced
   removed_images = {manifest["image"]} if manifest else set()
   if isinstance(setup_image, str) and IMAGE_RE.match(setup_image):
     removed_images.add(setup_image)
-  shutil.rmtree(os.path.join(data_dir(), "models", rid), ignore_errors=True)
+  model_dir = os.path.join(data_dir(), "models", rid)
+  if os.path.isdir(model_dir):
+    shutil.rmtree(model_dir)
   freed = 0
   # A blob stays only while another recipe's files link it. A link from
   # outside the store, like the --seed copy it was set up from, isn't a
@@ -6329,13 +6394,15 @@ def _remove_files(rid, setup_image=None):
   for directory, _, names in os.walk(os.path.join(data_dir(), "blobs")):
     for name in names:
       path = os.path.join(directory, name)
+      if candidates is not None and path not in candidates:
+        continue
       info = os.stat(path)
       if (info.st_dev, info.st_ino) in used:
         continue
       if info.st_nlink == 1:
         freed += info.st_size
       os.unlink(path)
-  kept_images = {load_model(other)["image"] for other in known_models() if other != rid}
+  kept_images = {other.get("image") for other in survivors}.union(keep_images)
   images = []
   for image in sorted(removed_images - kept_images):
     if subprocess.run(["podman", "rmi", image], capture_output=True).returncode == 0:

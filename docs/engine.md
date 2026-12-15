@@ -168,6 +168,8 @@ cleared even when interrupted. Load/stop observations and seconds per GiB remove
 predict subsequent progress bars. Image pulls report aggregate progress on one
 line per update.
 
+`remove --switch-voice-language <from> <to>` removes installed local Voice recipes for the old language. It keeps recipes that also support the new language and keeps English available when there is no installed replacement. It refuses to remove running, held or shared models. Only blobs from the removed manifests can be reclaimed. Remaining setups and the new language's recommended recipe keep their weights and runtime image, including when the new recipe has yet to be set up. The command reports the weight bytes reclaimed per recipe.
+
 ## Paired machines
 
 A DGX Spark cabled to another through their ConnectX-7 ports is a pair once
