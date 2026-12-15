@@ -6440,6 +6440,7 @@ def cmd_validate(argv):
   errors = catalog.errors()
   if args.online and not errors:
     cache = {}
+    declared_licenses = {}
     lock = load_weight_lock(args.catalog_dir)
     for rid, recipe in catalog.recipes.items():
       try:
@@ -6458,10 +6459,14 @@ def cmd_validate(argv):
       except LocalError as error:
         errors.append(f"recipes/{rid}: {error}")
       for artifact in recipe["artifacts"]:
-        info = http_json(f"https://huggingface.co/api/models/{artifact['repo']}/revision/{artifact['revision']}")
-        declared = (info.get("cardData") or {}).get("license")
+        repo, revision = artifact["repo"], artifact["revision"]
+        pin = (repo, revision)
+        if pin not in declared_licenses:
+          info = http_json(f"https://huggingface.co/api/models/{repo}/revision/{revision}")
+          declared_licenses[pin] = (info.get("cardData") or {}).get("license")
+        declared = declared_licenses[pin]
         if declared and not artifact["license"].startswith(str(declared)):
-          errors.append(f"recipes/{rid}: {artifact['repo']} declares license '{declared}', recipe says '{artifact['license']}'")
+          errors.append(f"recipes/{rid}: {repo} declares license '{declared}', recipe says '{artifact['license']}'")
   for error in errors:
     print(error)
   if errors:
