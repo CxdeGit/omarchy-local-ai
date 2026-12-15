@@ -2093,10 +2093,18 @@ def serve_shared(request, timeout=None):
   return Body(shared_bytes)
 a.begin_installing("shared-single", {"name": "Shared Single"})
 single_prog = a.Progress(rid="shared-single")
+shared_runtime = {"image": "ghcr.io/example/img"}
+shared_manifest = {"image": shared_runtime["image"], "recipe": {}}
+shared_recipe = {"artifacts": [{"repo": dup_a["repo"]}, {"repo": dup_b["repo"]}]}
 with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value=""), \
+     patch.object(a, "build_artifacts", return_value=([dup_a, dup_b], {})), \
      patch.object(a._SAFE_OPENER, "open", side_effect=serve_shared), \
      patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=2 * 2**30 + len(shared_bytes))):
+  check("update estimate counts a missing shared blob once",
+        a.update_download_bytes(shared_manifest, shared_recipe, shared_runtime) == len(shared_bytes))
   single_fs = a.materialize("shared-single", [dup_a, dup_b], {}, progress=single_prog)
+  check("update estimate omits a shared blob already in the store",
+        a.update_download_bytes(shared_manifest, shared_recipe, shared_runtime) == 0)
 single_inst = a.load_installing("shared-single")
 a.clear_installing("shared-single")
 out_a = Path(a.fileset_dir("shared-single", single_fs), "a/shared.bin")
