@@ -533,7 +533,7 @@ class KokoroTTSEngine:
     self._vocab = vocab
 
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = max(1, min(threads, 4))
+    opts.intra_op_num_threads = max(1, min(threads, 6))
     opts.inter_op_num_threads = 1
     self._session = ort.InferenceSession(
       str(model_onnx), sess_options=opts, providers=["CPUExecutionProvider"]
@@ -1109,7 +1109,8 @@ def main() -> int:
     print("error: VOICE_API_KEY or --api-key-file is required", file=sys.stderr, flush=True)
     return 2
 
-  threads = args.threads if args.threads > 0 else detect_threads()
+  available_threads = detect_threads()
+  threads = min(args.threads, available_threads) if args.threads > 0 else available_threads
   engine = VoiceEngine(Path(args.models), threads=threads, alias=args.alias,
                        tts_backend=args.tts, tts_language=tts_language,
                        stt_backend=args.stt, stt_language=stt_language)
