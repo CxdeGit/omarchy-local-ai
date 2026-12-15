@@ -3429,6 +3429,22 @@ with tempfile.TemporaryDirectory() as evidence:
   check("language evidence must match the recipe's weights", any("spoken-language" in e for e in run_validation()))
   evidence_path.write_text(lid_evidence.replace('language_id_unit = "reply"', 'language_id_unit = "clause"'))
   check("language evidence classifies complete replies", any("spoken-language" in e for e in run_validation()))
+  localized_ar = dict(localized_cpu, voice_languages=["ar"])
+  best_ar = {"class": [{"gpu": "cpu", "ram_class": 32, "voice": {"ar": ["arabic-cpu"]}}]}
+  check_ar = lambda: a.validate_best(best_ar, {"arabic-cpu": localized_ar}, evidence, {"voice-lite": voice_rt})
+  ar_lid = lid_evidence.replace('"danish-cpu"', '"arabic-cpu"').replace('language = "da"', 'language = "ar"')
+  evidence_path.write_text(ar_lid)
+  check("a new spoken recommendation also requires recognition and round-trip evidence", bool(check_ar()))
+  split, samples, digest = a.VOICE_FLEURS_TEST["ar"]
+  ar_evidence = ar_lid.replace('[voice]\n',
+    '[voice]\nspeech_available = true\n'
+    f'stt_split = "{split}"\nstt_samples = {samples}\nstt_revision = "{a.VOICE_FLEURS_REVISION}"\n'
+    f'stt_sha256 = "{digest}"\nstt_metric = "wer"\nstt_error = 0.15\nstt_p50_ms = 340.0\nstt_p90_ms = 520.0\n'
+    'roundtrip_metric = "wer"\nroundtrip_error = 0.2\n')
+  evidence_path.write_text(ar_evidence)
+  check("a spoken recommendation accepts pinned recognition and complete reply evidence", not check_ar())
+  evidence_path.write_text(ar_evidence.replace('roundtrip_error = 0.2', 'roundtrip_error = nan'))
+  check("a spoken recommendation rejects invalid round-trip evidence", bool(check_ar()))
 recognition_recipe = dict(voice_rec, runtime="voice-recognition", voice_languages=["ja"], artifacts=voice_rec["artifacts"][:2])
 recognition_best = {"class": [{"gpu": "cpu", "ram_class": 32, "voice": {"ja": ["whisper-recognition"]}}]}
 with tempfile.TemporaryDirectory() as evidence:

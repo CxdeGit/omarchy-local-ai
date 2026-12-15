@@ -12,6 +12,11 @@ REVISION = "0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"
 MODEL = f"{REPOSITORY}@{REVISION}"
 
 
+def language_label(language):
+  base = language.split("-")[0]
+  return "tl" if base == "fil" else base
+
+
 class SpokenLanguage:
   def __init__(self, cache):
     from huggingface_hub import snapshot_download
@@ -60,7 +65,7 @@ def main():
     language, confidence = classifier.classify(pcm, 16000)
     print(json.dumps({"sample": str(path), "expected": args.language, "detected": language,
                       "confidence": confidence, "model": MODEL}), flush=True)
-    passed &= language == args.language
+    passed &= language == language_label(args.language)
   return 0 if passed else 1
 
 

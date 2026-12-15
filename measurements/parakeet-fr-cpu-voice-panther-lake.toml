@@ -19,6 +19,7 @@ min_available_during_bench_gib = 21.2
 total_gib = 30.9
 
 [voice]
+listening_note = "The maintainer listened to the wave 1 default voice on 2026-12-15."
 language = "fr"
 speech_available = true
 samples = 24

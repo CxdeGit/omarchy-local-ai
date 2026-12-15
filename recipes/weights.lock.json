@@ -3565,6 +3565,108 @@
     ],
     "rhasspy/piper-voices@58a8b9408e89ae616f72cdef2df05ebce43aa58d": [
       {
+        "git_oid": "847a3ada02f4ffc36a1d544e9b0d7f61e9bff640",
+        "path": "ar/ar_JO/clartts/medium/MODEL_CARD",
+        "sha256": "68b981cddd95b10f36f71ae395d7c6210d844111073fee309381e1ed023ac1f7",
+        "size": 546
+      },
+      {
+        "path": "ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx",
+        "sha256": "51b34b7b88800a6c76ec6e7ea9a6f968b7c8a76803ca7cf4410b0fc801bc8a09",
+        "size": 63221984
+      },
+      {
+        "git_oid": "4e192e822343ec67678fd1075836cfb425830c6a",
+        "path": "ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx.json",
+        "sha256": "45a33261eefcb92547bda8a2dd3b3071dc3be1b55a9bdaed266a0dd2deb189bd",
+        "size": 6064
+      },
+      {
+        "git_oid": "7af2c1d251c66cd551542568f1c7fd1b0348a2c7",
+        "path": "bg/bg_BG/dimitar/medium/MODEL_CARD",
+        "sha256": "88fd2a9181a24bb4dbd21b76e2f8aad9eafb43fd1d78cd1ef4a5bbd0ac2eb6f8",
+        "size": 425
+      },
+      {
+        "path": "bg/bg_BG/dimitar/medium/bg_BG-dimitar-medium.onnx",
+        "sha256": "2305bc55def71c799fbfc866d15415f57a3465097b7bf9be41a14a26574ad6f3",
+        "size": 63221984
+      },
+      {
+        "git_oid": "3b7dbc94609c4fa9084165501b104d5035cf4121",
+        "path": "bg/bg_BG/dimitar/medium/bg_BG-dimitar-medium.onnx.json",
+        "sha256": "5e604812cfc68864643ae2b76bdfaea24142afb21f1830f099f2362a3280d514",
+        "size": 6107
+      },
+      {
+        "git_oid": "b9a868d1f4188d0be2b6608c1cf33e860b308291",
+        "path": "ca/ca_ES/upc_ona/medium/MODEL_CARD",
+        "sha256": "4f22999ff8f5763e3a3af0be0bc4b0c08556915138d41a1052c2603da90493de",
+        "size": 474
+      },
+      {
+        "path": "ca/ca_ES/upc_ona/medium/ca_ES-upc_ona-medium.onnx",
+        "sha256": "d210b23fe4752d116136c34c47fe4777ddb78d79dd5076a50a483034d5df0e1d",
+        "size": 63221984
+      },
+      {
+        "git_oid": "3f1443feb49a9504464eef7d7ef54c0d0049131b",
+        "path": "ca/ca_ES/upc_ona/medium/ca_ES-upc_ona-medium.onnx.json",
+        "sha256": "b3c310d1a0dacf092ffdf3f2fd7b797ce18d33ebe70e34cf9033a91c9053741d",
+        "size": 6173
+      },
+      {
+        "git_oid": "fada7a3b46a7517ed9397f1a6b65ad6fddafd91b",
+        "path": "cs/cs_CZ/jirka/medium/MODEL_CARD",
+        "sha256": "c78a2da422eef121685d066d7c3b0ad1ce28394ba279dbd7b8c2e02b6e6ac74d",
+        "size": 459
+      },
+      {
+        "path": "cs/cs_CZ/jirka/medium/cs_CZ-jirka-medium.onnx",
+        "sha256": "9bc0b76bb8f26e1d542bf7ed2ce8a6c764605a5f6edcc7663bd637d0b684c5d9",
+        "size": 63221984
+      },
+      {
+        "git_oid": "8e5fc4651c4ae71bbb1331b8c32f75f59e41b81b",
+        "path": "cs/cs_CZ/jirka/medium/cs_CZ-jirka-medium.onnx.json",
+        "sha256": "0f3e02a631b1c17b4d6bb2fda7f113d5d52788c6494884f4e376b4b6f50cea1e",
+        "size": 6154
+      },
+      {
+        "git_oid": "53ed65d14b906ac81512c365333f795feaf13449",
+        "path": "el/el_GR/rapunzelina/medium/MODEL_CARD",
+        "sha256": "dc69f15382dabed061fa8d31b65c14e5c4b57ba2fe6906012c756478da156b50",
+        "size": 276
+      },
+      {
+        "path": "el/el_GR/rapunzelina/medium/el_GR-rapunzelina-medium.onnx",
+        "sha256": "3ca9fb3092215ee92edfc019b43feb0115ff4dfe638eb34474833ab1de840952",
+        "size": 62950044
+      },
+      {
+        "git_oid": "1fe5fb36930ebdd5e0a976f241b8373ea3fcbf63",
+        "path": "el/el_GR/rapunzelina/medium/el_GR-rapunzelina-medium.onnx.json",
+        "sha256": "3a6182ec7c7550e14ef15e5d9badbb18f973a434086ac9658a1b10991fd192f8",
+        "size": 4973
+      },
+      {
+        "git_oid": "083221a05a254b26255e2c1655eaa2bea12109c2",
+        "path": "et/et_EE/news/medium/MODEL_CARD",
+        "sha256": "e6e44df0a5e0abc1597690f1ba4eab4507c65e853514a33add760782f8be43ab",
+        "size": 647
+      },
+      {
+        "path": "et/et_EE/news/medium/et_EE-news-medium.onnx",
+        "sha256": "e4a55ec42364c5a2d060bf51ef7525b141b24cd56426f61a3702b44f68f5f21f",
+        "size": 76757937
+      },
+      {
+        "git_oid": "26062fcf7034f3c71ce6b7ce8dd1c65c5bc84273",
+        "path": "et/et_EE/news/medium/et_EE-news-medium.onnx.json",
+        "sha256": "281235a43df750a5ca3edc0c752a74c3487e63609c53468a7fce1d4b93d161af",
+        "size": 6353
+      },
+      {
         "git_oid": "8437b91c43d256bb33aa8d31358ad88a8e7391fb",
         "path": "it/it_IT/paola/medium/MODEL_CARD",
         "sha256": "5213acedfdf04bacd511b8635697741a753aac40b769e64d9c52a58b56f78950",
