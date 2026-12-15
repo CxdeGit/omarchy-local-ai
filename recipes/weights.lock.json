@@ -3002,6 +3002,43 @@
         "size": 1068103
       }
     ],
+    "mervinpraison/whisper-small-tamil-fleurs@d820a4b3d87062ec29447a6db2ee323c63b653c2": [
+      {
+        "git_oid": "f9b243241f0b46b3ef7a567c427e95a991af44d7",
+        "path": "README.md",
+        "sha256": "0699479a6e93bab886de000517d96935a5e054e2f8fc09d845524c34215db1d9",
+        "size": 2203
+      },
+      {
+        "git_oid": "f902d9d251a1a6c98023c00bcc933fcecd878a16",
+        "path": "config.json",
+        "sha256": "37b2a7014769c15560aa863daef5d840eb1d3910ce508f78a35d14278eceedbe",
+        "size": 2190
+      },
+      {
+        "git_oid": "c2e60a7f815116fb2b25c6c5319ad02f24007a3a",
+        "path": "generation_config.json",
+        "sha256": "98107acb31a9b4e1fa17d39006bade2be2a095fa1cb3027f81e657431700abdd",
+        "size": 3796
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "16287d0419b80770e88effd481f502e5d15dcab915b381e1d6a292ad98490caf",
+        "size": 966995080
+      },
+      {
+        "git_oid": "8f4a2ece16dab84436c57d685719ddd2e6a9927c",
+        "path": "processor_config.json",
+        "sha256": "8c648fa85aafc59a07435ed751322499bd4238b819ca9200ddd2b5ba4df50e68",
+        "size": 409
+      },
+      {
+        "git_oid": "67f7060ba3f8543cbe61884a3784a741c4e45ecf",
+        "path": "tokenizer.json",
+        "sha256": "30d854fb083a3457a45cfb7ad20be5e865f4cde099406c11ed0b98cf0378c744",
+        "size": 3931230
+      }
+    ],
     "na0x2c6/Inkling-2-Mini-DFlash2-GGUF@e12c9c89cf07a2e063a7a95cc753165c662976d1": [
       {
         "path": "Inkling-2-Mini-DFlash2-Q4_K_M.gguf",
@@ -4018,6 +4055,23 @@
         "path": "sv/sv_SE/nst/medium/sv_SE-nst-medium.onnx.json",
         "sha256": "d45dd74cbb4eca58694bf04a97e243044092476f28a55ae26424f0653086980a",
         "size": 4157
+      },
+      {
+        "git_oid": "f382fe0919f52432c2917a69f7a6f38bb125773a",
+        "path": "ta/ta_IN/google/medium/MODEL_CARD",
+        "sha256": "f6a283093fc81136a968be781361079c4352af6e98629bac4d27825872b233ab",
+        "size": 469
+      },
+      {
+        "path": "ta/ta_IN/google/medium/ta_IN-google-medium.onnx",
+        "sha256": "1a2c7e0e2aa79dc5992dd4c09a49e780d6604faa71b9e2219d0ea863c760f523",
+        "size": 76831667
+      },
+      {
+        "git_oid": "31b23382d30a77c1677ed0152fa8852457932c9c",
+        "path": "ta/ta_IN/google/medium/ta_IN-google-medium.onnx.json",
+        "sha256": "f6eea46edf7d9b055b4630baa0f6b1ad86c09d858a981815780c61f906404846",
+        "size": 7036
       },
       {
         "git_oid": "8b100653abffbc8cf2a99b8e60ef110046f3147a",
