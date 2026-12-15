@@ -1649,8 +1649,10 @@ with patch.object(a, "load_catalog", return_value=catalog), patch.object(a, "mac
   check("an automatic desktop change keeps English available without an installed replacement",
         a.cmd_remove(["--switch-voice-language", "en", "ja"]) == 0 and Path(a.model_manifest_path(de)).exists())
   Path(a.model_manifest_path(de)).write_text(json.dumps(manifest))
+  a.begin_installing(de, manifest["recipe"])
   check("a language switch removes the old manifest", a.cmd_remove(["--switch-voice-language", "de", "ja"]) == 0
         and not Path(a.model_manifest_path(de)).exists())
+  check("a language switch clears an interrupted update's setup record", a.load_installing(de) is None)
   check("a language switch removes the unused German runtime",
         podman.call_args.args[0] == ["podman", "rmi", manifest["image"]])
 check("a language switch removes the departing voice's unique weights", all(not blob.exists() for blob in de_paths - ja_paths))

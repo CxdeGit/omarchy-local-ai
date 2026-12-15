@@ -6173,10 +6173,9 @@ def remove_model(catalog, profile, rid, manifest, setting_up=None, local_only=Fa
     if manifest:
       pair_remove(manifest, local_only)
     result = _remove_files(rid, keep_blobs=keep_blobs, keep_images=keep_images)
-    # An update cancelled above leaves its progress and pull staging behind.
-    if keep_blobs is None:
-      _remove_pull_tmp(load_installing(rid) or setting_up)
-      clear_installing(rid)
+    # Clear setup state before unlinking the manifest so status cannot show a ghost install.
+    _remove_pull_tmp(load_installing(rid) or setting_up)
+    clear_installing(rid)
     if size_gib > 1:
       write_atomic(os.path.join(state_dir(), "removal_rate"), f"{(time.time() - deleting) / size_gib:.4f}\n")
     if os.path.exists(model_manifest_path(rid)):
