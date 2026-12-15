@@ -111,10 +111,28 @@ KINDS = ("text", "image", "video", "music", "voice")
 BEST_FIELDS = {"text": "recipes", "image": "images", "video": "videos", "music": "music", "voice": "voice"}
 BEST_USES = {**BEST_FIELDS, "voice-brain": "voice_brains"}
 VOICE_LANGUAGE_RE = re.compile(r"[a-z]{2,3}(?:-[A-Z]{2})?")
+# FLEURS parquet configuration, test row count, and LFS SHA-256 at the pinned revision.
+VOICE_FLEURS_TEST = {
+  "de": ("de_de", 862, "3b40c214cabd603f1ddbf3da0499f7780975d6c56b75240f07a8990dbb7a6c07"),
+  "en": ("en_us", 647, "6428a4d04d3aac29e16b45e039bb1470a8bd7aa334cf92f7984c9c520d1f234d"),
+  "es": ("es_419", 908, "f1e8b7f6eecb91d16b79d91bc1838d8b0e5ebc0b37b317e2b58eb8694c64d3c0"),
+  "fr": ("fr_fr", 676, "99a08ff00edbc7b6f040e23b33e49bc4a1fce38f364d50c603227d612fd797ef"),
+  "it": ("it_it", 865, "6b648b2851cd0d0cf50254c9a7ecf8d91d7e41ecdb536f5614b10ef33b6b11a8"),
+  "ja": ("ja_jp", 650, "e954b67e934b9a31d7a74a070a75225379660d50c8d1aacdb755852c57f23e6b"),
+  "ko": ("ko_kr", 382, "1a8319fc61c7996e8c15acde633786de97054e28ae1e463eb13901716176a7ec"),
+  "nl": ("nl_nl", 364, "a89456e5219b9cd311d1fedc9088a8fcaa4724c840de6db32df613a7968b15a1"),
+  "no": ("nb_no", 357, "2f632d6d98efe7500c4cff5932478fefbdd3070cc24a69eb68628f7760bdc00f"),
+  "pl": ("pl_pl", 758, "99b9ac3c34e21290bf1c7cc97715bf448f4bd30275d96b2056b18540b51a1757"),
+  "pt": ("pt_br", 919, "dde5da617c30a9c88703f1095077bc1e263c31190f76d613ba31bdc57602ff49"),
+  "sv": ("sv_se", 759, "efaddda3e8460662b26d07c9fa1e52cbf57fb18365acf5bc232ea1bcf43ed935"),
+  "zh": ("cmn_hans_cn", 945, "87c0aebbe183f3a36ac87b5c3421b6ab57036824744ff695029a3f858e7622fd"),
+  "da": ("da_dk", 930, "0588b3da249eb8e668fa8eee17cf8727a4169fe4359a75bf2919035eea93d5f6"),
+}
+VOICE_FLEURS_REVISION = "d5f215a493cfee7cb1c6cf53fca907904cd02f61"
 # How the engine checks a server it just started answers only with the key: an OpenAI-compatible
 # /v1/models that lists the recipe id, stable-diffusion.cpp's model status reporting ready, or
 # acestep.cpp's / sa3-server's / voice-server's list of the models it found.
-APIS = ("openai", "sdcpp", "acestep", "sa3", "voice")
+APIS = ("openai", "sdcpp", "acestep", "sa3", "voice", "voice-recognition")
 GFX_FAMILIES = {"gfx1151": "amd-strix-halo", "gfx1150": "amd-strix-point"}
 # Linux UAPI constants from <drm/amdgpu_drm.h> for DRM_IOCTL_AMDGPU_INFO / AMDGPU_INFO_DEV_INFO.
 # DRM_IOCTL_AMDGPU_INFO = _IOW('d', 0x45, struct drm_amdgpu_info [32 bytes]) per asm-generic/ioctl.h
@@ -1419,7 +1437,11 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
   return errors
 
 
-def verified_speech_language(root, hardware, rid, recipe, language, runtime):
+def voice_error_metric(language):
+  return "cer" if language.split("-")[0] in ("ja", "zh", "ko") else "wer"
+
+
+def verified_voice_measurement(root, hardware, rid, recipe, language, runtime):
   measured = hardware.get("measured")
   if not isinstance(measured, str) or not _safe_relpath(measured, "measured", []):
     return False
@@ -1438,15 +1460,33 @@ def verified_speech_language(root, hardware, rid, recipe, language, runtime):
     return False
   recorded_revisions = {(str(pin.get("repo")), str(pin.get("revision"))) for pin in recorded_pins if isinstance(pin, dict)}
   recipe_revisions = {(str(pin.get("repo")), str(pin.get("revision"))) for pin in recipe_pins if isinstance(pin, dict)}
-  classifier = voice.get("language_id_model")
-  checked = voice.get("language_id_checked")
-  return (
+  verified = (
     record.get("recipe") == rid
     and isinstance(record.get("image"), str)
     and record.get("image") == runtime.get("image")
     and machine.get("gpu") == hardware.get("gpu")
     and recorded_revisions == recipe_revisions
     and voice.get("language") == language
+  )
+  if runtime.get("api") == "voice-recognition":
+    samples, error = voice.get("stt_samples"), voice.get("stt_error")
+    p50, p90 = voice.get("stt_p50_ms"), voice.get("stt_p90_ms")
+    split = VOICE_FLEURS_TEST.get(language.split("-")[0])
+    return (
+      verified
+      and voice.get("speech_available") is False
+      and voice.get("stt_metric") == voice_error_metric(language)
+      and voice.get("stt_revision") == VOICE_FLEURS_REVISION
+      and type(samples) is int
+      and split == (voice.get("stt_split"), samples, voice.get("stt_sha256"))
+      and type(error) in (int, float) and 0 <= error < 1
+      and type(p50) in (int, float) and type(p90) in (int, float)
+      and 0 < p50 <= p90 < float("inf")
+    )
+  classifier = voice.get("language_id_model")
+  checked = voice.get("language_id_checked")
+  return (
+    verified
     and voice.get("language_id_unit") == "reply"
     and classifier == "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"
     and type(checked) is int and checked >= 8
@@ -1526,11 +1566,15 @@ def validate_best(best, recipes, root=None, runtimes=None):
       ]
       if not qualified:
         errors.append(f"{where}: recipe '{name}' has no measured [[hardware]] entry for this GPU")
-      elif root is not None and kind == "voice" and language != "en":
+      elif root is not None and kind == "voice":
         runtime_id = recipe.get("runtime")
         runtime = (runtimes or {}).get(runtime_id, {}) if isinstance(runtime_id, str) else {}
-        if not any(verified_speech_language(root, hw, name, recipe, language, runtime) for hw in qualified):
-          errors.append(f"{where}.{field}: '{name}' needs a passing spoken-language check for this image and GPU")
+        recognition_only = runtime.get("api") == "voice-recognition"
+        if (language != "en" or recognition_only) and not any(
+          verified_voice_measurement(root, hw, name, recipe, language, runtime) for hw in qualified
+        ):
+          required = "a recognition measurement" if recognition_only else "a passing spoken-language check"
+          errors.append(f"{where}.{field}: '{name}' needs {required} for this image and GPU")
   return errors
 
 
@@ -3296,8 +3340,8 @@ def pair_limits(peer):
 HTTP_MAX_BYTES = 1 << 20
 
 
-def http_status(url, key=None, timeout=10):
-  request = urllib.request.Request(url, headers={"User-Agent": "omarchy-agent-local"})
+def http_status(url, key=None, timeout=10, data=None):
+  request = urllib.request.Request(url, data=data, headers={"User-Agent": "omarchy-agent-local"})
   if key:
     # Never sent on to wherever a redirect points.
     request.add_unredirected_header("Authorization", f"Bearer {key}")
@@ -3313,12 +3357,13 @@ def http_status(url, key=None, timeout=10):
 # stable-diffusion.cpp's sd-server lists itself as sd-cpp-local, never the recipe, so it is
 # checked by the state of the model it loaded instead. acestep.cpp's ace-server, sa3-server and
 # voice-server are checked by the models they discovered under /models.
-STATUS_PATHS = {"sdcpp": "/sdcpp/v1/models/status", "acestep": "/props", "sa3": "/props", "voice": "/props"}
 PROPS_PARTS = {
   "acestep": ("lm", "embedding", "dit", "vae"),
   "sa3": ("dit", "decoder", "text_encoder", "tokenizer"),
   "voice": ("stt", "tts", "vad", "turn"),
+  "voice-recognition": ("stt", "vad", "turn"),
 }
+STATUS_PATHS = {"sdcpp": "/sdcpp/v1/models/status", **dict.fromkeys(PROPS_PARTS, "/props")}
 
 
 def post_start_checks(rid, key, runtime=None):
@@ -3353,9 +3398,15 @@ def post_start_checks(rid, key, runtime=None):
       found = {}
     missing = [part for part in PROPS_PARTS[api] if not found.get(part)]
     if missing:
-      if api == "voice":
+      if api in ("voice", "voice-recognition"):
         raise LocalError(f"Port {port_for(rid)} found no {', '.join(missing)} model for voice")
       raise LocalError(f"Port {port_for(rid)} found no {', '.join(missing)} model to make music with")
+    if api == "voice-recognition":
+      if found.get("tts") or parsed.get("tts_languages") != []:
+        raise LocalError(f"Port {port_for(rid)} exposed speech for a recognition-only recipe")
+      status, _ = http_status(f"{endpoint(rid)}/audio/speech", key, data=b'{"input":"Hello."}')
+      if status not in (404, 503):
+        raise LocalError(f"Port {port_for(rid)} did not reject speech for a recognition-only recipe")
     return
   try:
     ids = [entry.get("id") for entry in json.loads(body).get("data", [])]
