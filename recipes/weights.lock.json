@@ -2753,6 +2753,43 @@
         "size": 20433
       }
     ],
+    "collabora/faster-whisper-small-hindi@92e09a8982af971cf2033ed592d4ef8b249baad2": [
+      {
+        "git_oid": "839f3257845e83fa5287358394f4d7dce18c3db6",
+        "path": "README.md",
+        "sha256": "e6a0896346a2effad754aa576cfd31a020ecfbf5aca85b92867bbff1766073c3",
+        "size": 790
+      },
+      {
+        "git_oid": "fa3a7aa054c02f3fc895bcce80281649f9110712",
+        "path": "config.json",
+        "sha256": "a009751ea519c21514a766f08b33784c0ce0aef4f3fafdc3687f56e33ef35b1a",
+        "size": 1512
+      },
+      {
+        "path": "model.bin",
+        "sha256": "0ad00358a5dd71fc8e094a768caa1f67dad9dbb107641cc6323502a0bf7c2ef7",
+        "size": 483546977
+      },
+      {
+        "git_oid": "91876762a536a746d268353c5cba57286e76b058",
+        "path": "preprocessor_config.json",
+        "sha256": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d",
+        "size": 339
+      },
+      {
+        "git_oid": "1e95340ff836fad1b5932e800fb7b8c5e6d78a74",
+        "path": "tokenizer.json",
+        "sha256": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+        "size": 2480466
+      },
+      {
+        "git_oid": "4f1403081291fea94e565ed322786d6e7d89246d",
+        "path": "vocabulary.json",
+        "sha256": "5ad28279db5e546349708b9a74736e2c018737ac5a600f1048f1f26c99b85b47",
+        "size": 1068103
+      }
+    ],
     "cruqAI/svara-whisper-small-hi-ct2@5d98a21df6500ff13f0c723e294f135512bca82f": [
       {
         "git_oid": "8606817b07010a84414f2f2048d474cc01151c41",
