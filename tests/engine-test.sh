@@ -3289,6 +3289,25 @@ os.unlink(a.clients_path())
 # Voice models (kind = "voice", api = "voice"): checked via /props for stt, tts, vad and turn parts,
 # available on CPU-only machines, and recommended via best.toml's cpu class fallback on both
 # CPU-only machines and GPU machines whose class lists no voice model of its own.
+voice_requests = []
+def mock_voice_request(request, timeout):
+  voice_requests.append(request)
+  if request.selector.endswith("/audio/speech"):
+    response = io.BytesIO(b"\x00\x00")
+    response.headers = {"X-Sample-Rate": "24000", "X-Elapsed-Ms": "1"}
+    return response
+  return io.BytesIO(b'{"text": "bonjour"}')
+
+with patch.dict(bench.voice_transcript.__globals__, {"endpoint": lambda rid: "http://127.0.0.1:8086/v1"}), \
+     patch.object(a.urllib.request, "urlopen", side_effect=mock_voice_request):
+  transcript, _ = bench.voice_transcript("voice", "test-key", "fr", b"\x00\x00", 16000)
+  timing, _ = bench.bench_voice("voice", "test-key", "fr", [["bonjour"]], False)
+check("voice benchmarks authenticate their initial speech and transcription requests",
+      transcript == "bonjour" and timing["samples"] == 3 and len(voice_requests) == 5
+      and all(req.get_header("Authorization") == "Bearer test-key" for req in voice_requests))
+check("voice benchmarks keep the key out of redirectable headers",
+      all("Authorization" not in req.headers for req in voice_requests))
+
 voice_rt = {"image": "registry.example/test/voice-lite@sha256:" + "f" * 64, "tier": "omarchy", "api": "voice", "port": 8086,
             "health": {"probe": ["voice-server", "--health-check", "http://127.0.0.1:8086/health"]}, "command": ["voice-server"],
             "reserved": ["--host", "--port", "--api-key-file", "VOICE_API_KEY"], "run": {"tmpfs": "/tmp"}, "gpus": ["cpu"],

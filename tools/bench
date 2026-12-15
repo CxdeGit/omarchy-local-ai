@@ -204,8 +204,9 @@ def bench_voice(rid, key, language, replies, check_language):
     body = {"input": text, "response_format": "pcm", "language": language}
     request = urllib.request.Request(
       f"{endpoint(rid)}/audio/speech", data=json.dumps(body).encode(),
-      headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+      headers={"Content-Type": "application/json"},
     )
+    request.add_unredirected_header("Authorization", f"Bearer {key}")
     start = time.monotonic()
     with urllib.request.urlopen(request, timeout=60) as response:
       first = response.read(2)
@@ -284,8 +285,9 @@ def voice_transcript(rid, key, language, pcm, rate):
   query = urllib.parse.urlencode({"language": language})
   request = urllib.request.Request(
     f"{endpoint(rid)}/audio/transcriptions?{query}", data=body.getvalue(),
-    headers={"Content-Type": "audio/wav", "Authorization": f"Bearer {key}"},
+    headers={"Content-Type": "audio/wav"},
   )
+  request.add_unredirected_header("Authorization", f"Bearer {key}")
   start = time.monotonic()
   with urllib.request.urlopen(request, timeout=60) as response:
     text = json.load(response)["text"]
