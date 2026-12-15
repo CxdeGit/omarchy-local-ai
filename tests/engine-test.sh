@@ -3413,15 +3413,21 @@ with tempfile.TemporaryDirectory() as evidence:
   run_validation = lambda: a.validate_best(best_da, {"danish-cpu": localized_cpu}, evidence, {"voice-lite": voice_rt})
   check("a localized recommendation needs spoken-language evidence", any("spoken-language" in e for e in run_validation()))
   lid_evidence = (
-    f'recipe = "danish-cpu"\nimage = "{voice_rt["image"]}"\n'
+    f'recipe = "danish-cpu"\nimage = "{voice_rt["image"]}"\nmeasured_at = "2026-12-14"\n'
     '[machine]\ngpu = "cpu"\n'
     '[voice]\nlanguage = "da"\nlanguage_id_model = "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"\n'
     'language_id_unit = "reply"\nlanguage_id_checked = 8\nlanguage_id_matching = 8\n'
+    '[recognition]\ndataset = "google/fleurs@86d16aee3bf3cff25a23a354882b8e36a721f9b1/da_dk/test-00000-of-00001.parquet"\n'
+    'utterances = 930\nword_error_rate = 0.15\nfinal_p50_ms = 802.2\nfinal_p90_ms = 954.9\n'
     + "".join(f'[[artifacts]]\nrepo = "{pin["repo"]}"\nrevision = "{pin["revision"]}"\n'
               for pin in localized_cpu["artifacts"])
   )
   evidence_path.write_text(lid_evidence)
   check("a localized recommendation accepts matching evidence", not run_validation())
+  evidence_path.write_text(lid_evidence.replace('utterances = 930', 'utterances = 929'))
+  check("the historical Danish exception requires its complete dataset evidence", bool(run_validation()))
+  evidence_path.write_text(lid_evidence.replace('word_error_rate = 0.15', 'word_error_rate = nan'))
+  check("the historical Danish exception requires valid recognition results", bool(run_validation()))
   evidence_path.write_text(lid_evidence.replace("matching = 8", "matching = 7"))
   check("a localized recommendation requires every checked sample to match",
         any("spoken-language" in e for e in run_validation()))

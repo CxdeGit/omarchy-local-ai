@@ -56,6 +56,7 @@ def main():
   parser.add_argument("audio", type=Path, nargs="+", help="audio files decodable by FFmpeg")
   args = parser.parse_args()
   classifier = SpokenLanguage(args.cache)
+  expected = language_label(args.language)
   passed = True
   for path in args.audio:
     pcm = subprocess.check_output([
@@ -63,9 +64,9 @@ def main():
       "-ac", "1", "-ar", "16000", "-f", "s16le", "-",
     ])
     language, confidence = classifier.classify(pcm, 16000)
-    print(json.dumps({"sample": str(path), "expected": args.language, "detected": language,
+    print(json.dumps({"sample": str(path), "expected": expected, "detected": language,
                       "confidence": confidence, "model": MODEL}), flush=True)
-    passed &= language == language_label(args.language)
+    passed &= language == expected
   return 0 if passed else 1
 
 

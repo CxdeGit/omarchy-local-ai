@@ -41,6 +41,8 @@ song, `/props` lists every model a song takes; for Stable Audio 3's sa3-server (
 (`api = "voice"`), `/props` lists all four required model parts: speech-to-text (`stt`),
 text-to-speech (`tts`), voice activity detection (`vad`) and turn detection (`turn`).
 A recognition-only Voice runtime (`api = "voice-recognition"`) needs STT, VAD and turn detection. Its `/props` response lists an empty `tts_languages` array and no TTS model. A localized recommendation needs a recognition measurement for its exact image and GPU.
+
+When sending a language hint directly to the runtime, use the code advertised by `stt_languages` in `/props`. The catalog's Filipino locale is `fil`, and the published Whisper runtimes advertise `tl`. The Omarchy Voice client maps the locale to the advertised spelling.
 A failed activation stops
 the new unit and restores that recipe's previous unit and running state.
 

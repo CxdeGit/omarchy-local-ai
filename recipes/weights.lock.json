@@ -3667,6 +3667,23 @@
         "size": 6353
       },
       {
+        "git_oid": "e5b6b37e98459e9f656d2d5d432dec1af0468e6c",
+        "path": "fi/fi_FI/harri/medium/MODEL_CARD",
+        "sha256": "49561a63fbbe0bf678a84102617615e2aa7b0b2396417e21773ba795dedd74f5",
+        "size": 446
+      },
+      {
+        "path": "fi/fi_FI/harri/medium/fi_FI-harri-medium.onnx",
+        "sha256": "315cd970fc5e3dbae98998cbe9926527196c0a3ebdc7e02e21bd9e7325fd085b",
+        "size": 63221984
+      },
+      {
+        "git_oid": "47f126c502c044d9cd2aebb2e182f7b5fc58ec90",
+        "path": "fi/fi_FI/harri/medium/fi_FI-harri-medium.onnx.json",
+        "sha256": "716ad6fd8cadcdf2f926e76d6f5ce757a93a3fe55e78077319006ea27e60777f",
+        "size": 6079
+      },
+      {
         "git_oid": "8437b91c43d256bb33aa8d31358ad88a8e7391fb",
         "path": "it/it_IT/paola/medium/MODEL_CARD",
         "sha256": "5213acedfdf04bacd511b8635697741a753aac40b769e64d9c52a58b56f78950",

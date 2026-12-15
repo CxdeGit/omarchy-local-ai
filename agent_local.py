@@ -1474,6 +1474,14 @@ def voice_error_metric(language):
   return "cer" if language.split("-")[0] in ("ja", "zh", "ko", "th") else "wer"
 
 
+def valid_voice_recognition_stats(error, p50, p90):
+  return (
+    type(error) in (int, float) and 0 <= error < 1
+    and type(p50) in (int, float) and type(p90) in (int, float)
+    and 0 < p50 <= p90 < float("inf")
+  )
+
+
 def verified_voice_measurement(root, hardware, rid, recipe, language, runtime):
   measured = hardware.get("measured")
   if not isinstance(measured, str) or not _safe_relpath(measured, "measured", []):
@@ -1510,14 +1518,23 @@ def verified_voice_measurement(root, hardware, rid, recipe, language, runtime):
     and voice.get("stt_revision") == VOICE_FLEURS_REVISION
     and type(samples) is int
     and split == (voice.get("stt_split"), samples, voice.get("stt_sha256"))
-    and type(error) in (int, float) and 0 <= error < 1
-    and type(p50) in (int, float) and type(p90) in (int, float)
-    and 0 < p50 <= p90 < float("inf")
+    and valid_voice_recognition_stats(error, p50, p90)
   )
   if runtime.get("api") == "voice-recognition":
     return verified and recognized and voice.get("speech_available") is False
-  # The original Danish spoken measurements predate the FLEURS and round-trip fields.
-  if language != "da" or "stt_samples" in voice:
+  # The original Danish spoken measurements keep their FLEURS evidence in a separate table.
+  original_recognition = record.get("recognition")
+  historical_danish = (
+    language == "da" and record.get("measured_at") == "2026-12-14"
+    and "stt_samples" not in voice and voice.get("speech_available") is not False
+    and isinstance(original_recognition, dict)
+    and original_recognition.get("dataset") == "google/fleurs@86d16aee3bf3cff25a23a354882b8e36a721f9b1/da_dk/test-00000-of-00001.parquet"
+    and original_recognition.get("utterances") == 930
+    and valid_voice_recognition_stats(original_recognition.get("word_error_rate"),
+                                      original_recognition.get("final_p50_ms"),
+                                      original_recognition.get("final_p90_ms"))
+  )
+  if not historical_danish:
     roundtrip = voice.get("roundtrip_error")
     verified = (
       verified and recognized and voice.get("speech_available") is True
