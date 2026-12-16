@@ -59,14 +59,13 @@ recipes = ["qwen3.8-flash-next-tensorfold", "inkling-2-mini-tensorfold"]
 # Inkling scored 91.6 with a 2.29 s first clause. Flash Next scored 83.2 at 0.96 s.
 voice_brains = ["inkling-2-mini-tensorfold"]
 
-# On a 64 GB N1x capped to 25.49 GiB visible RAM, Inkling 2 Mini IQ3_S with DFlash2
-# fits beside the desktop at 64K while keeping the standard 8 GiB reserve.
+# At 25.43 GiB visible on N1x, Qwen4 IQ3_XXS left 6.31 GiB outside the model during Voice.
+# Its first-clause median was 0.83 s against Inkling's 4.03 s across 40 matched utterances.
 [[class]]
 gpu = "nvidia-gb10"
 ram_class = 32
-recipes = ["inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
-# The capped Voice track scored 90.4. First clauses across 40 dev utterances took 4.03 s p50 and 8.92 s p90.
-voice_brains = ["inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
+recipes = ["qwen4-35b-a3b-iq3xxs-llamacpp-cuda-arm64", "inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
+voice_brains = ["qwen4-35b-a3b-iq3xxs-llamacpp-cuda-arm64", "inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 music = ["ace-step-1.5-turbo-acestep-cuda"]
 # The multilingual Voice runtimes fit within 7 GiB RAM and 4 GiB GPU memory.
@@ -142,7 +141,6 @@ da = ["edda-supertonic-voice-gb10"]
 gpu = "nvidia-gb10"
 ram_class = 64
 recipes = ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"]
-# The 64K Voice preset is qualified for the 32 GB class.
 voice_brains = []
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 videos = ["minimax-h3-sdcpp-cuda"]

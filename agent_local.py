@@ -52,6 +52,7 @@ KEY_FILE = "/tmp/omarchy-local-api-key"
 KEY_ENV = "OMARCHY_LOCAL_KEY"
 KEY_PLACEHOLDER = "@OMARCHY_LOCAL_KEY@"
 RESERVE_GIB = 8
+N1X_MIN_RESERVE_GIB = 6
 # Recipes left out of the listings and the recommendations: kept for trying by name, or no longer offered.
 HIDDEN_FLAGS = ("experimental", "retired")
 # This engine's own entry script, which the units and detached setups it writes run by path.
@@ -1401,8 +1402,11 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
       reserve = variant["n1x_desktop_reserve_gib"]
       if type(reserve) not in (int, float) or not 0 < reserve <= RESERVE_GIB:
         errors.append(f"{at}.n1x_desktop_reserve_gib: must be positive and at most {RESERVE_GIB}")
-      if not recipe.get("experimental"):
-        errors.append(f"{at}.n1x_desktop_reserve_gib: allowed only on experimental recipes")
+      elif not recipe.get("experimental"):
+        if reserve < N1X_MIN_RESERVE_GIB:
+          errors.append(f"{at}.n1x_desktop_reserve_gib: must be at least {N1X_MIN_RESERVE_GIB} on non-experimental recipes")
+        if not any(family == "nvidia-n1x" for family, _ in seen_hw):
+          errors.append(f"{at}.n1x_desktop_reserve_gib: requires an N1x measurement on non-experimental recipes")
     cpu_rt = runtime_is_cpu(runtime) or not runtime
     if (not isinstance(variant.get("peak_gpu_gib"), (int, float)) or isinstance(variant.get("peak_gpu_gib"), bool)
         or (variant["peak_gpu_gib"] < 0 if cpu_rt else variant["peak_gpu_gib"] <= 0)):
@@ -1756,7 +1760,8 @@ def fits(variant, profile, gpu):
   uma = _uma_vram_gib(gpu)
   total_ram = profile["ram_gib"] + uma
   reserve = RESERVE_GIB
-  if gpu["family"] == "nvidia-n1x":
+  # The firmware reservation belongs to the laptop platform.
+  if profile.get("platform") == "aarch64-n1x" and gpu.get("unified") and gpu_class(gpu["family"]) == "nvidia-gb10":
     reserve = variant.get("n1x_desktop_reserve_gib", RESERVE_GIB)
   if variant["peak_ram_gib"] + reserve > total_ram:
     return False, f"needs {variant['peak_ram_gib']:g} GiB RAM plus {reserve:g} GiB for the desktop, this machine has {total_ram:.1f}"

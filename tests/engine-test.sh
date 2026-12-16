@@ -296,41 +296,61 @@ with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus",
     check(f"{spark_platform} retains the 64 GB text and video picks at 57.52 GiB visible",
           stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "inkling-2-mini-tensorfold"
           and a.resolve_best(bounded_spark_catalog, stock_spark, field="videos")[0] == "minimax-h3-sdcpp-cuda")
-spark_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
+spark_qwen = "qwen4-35b-a3b-iq3xxs-llamacpp-cuda-arm64"
+experimental_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
 spark_inkling = "inkling-2-mini-iq3s-llamacpp-cuda-arm64"
-with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
-     patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
+with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
      patch.object(a, "cached_pair", return_value=None), \
-     patch.object(a, "meminfo", return_value={"MemTotal": 26_723_024 * 1024}):
-  bounded_n1x = a.machine_profile()
+     patch.object(a.platform, "machine", return_value="aarch64"):
+  with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
+       patch.object(a, "meminfo", return_value={"MemTotal": 26_661_776 * 1024}):
+    bounded_n1x = a.machine_profile()
+  with patch.object(a, "platform_name", return_value="aarch64-gb10"), \
+       patch.object(a, "meminfo", return_value={"MemTotal": 30 * 2**30}):
+    bounded_gb10 = a.machine_profile()
 bounded_gpu = bounded_n1x["gpus"][0]
 for image_id, image_peak in (("flux2-klein-4b-sdcpp-cuda", 14.30), ("z-image-turbo-sdcpp-cuda", 15.65)):
   image_variant, _ = a.pick_variant(bounded_spark_catalog.recipes[image_id], bounded_n1x, bounded_gpu)
   check(f"{image_id} budgets for its 48 GB measured peak and still fits the 32 GB capped N1x",
         image_variant is not None and image_variant["peak_ram_gib"] >= image_peak)
 with patch.object(a.platform, "machine", return_value="aarch64"):
-  inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x)
-  voice_picks = a.voice_brain_recommendations(bounded_spark_catalog, bounded_n1x)
+  for spark_profile in (bounded_n1x, bounded_gb10):
+    for field in ("recipes", "voice_brains"):
+      pick, picked_variant, skipped, spark_gpu = a.resolve_best(bounded_spark_catalog, spark_profile, field=field)
+      check(f"{spark_profile['platform']} selects 32K Qwen4 for {field}",
+            pick == spark_qwen and picked_variant["ctx"] == 32768,
+            f"Selected {pick} at {picked_variant['ctx']} tokens on {spark_gpu['family']}, skipped {skipped!r}")
+    check(f"{spark_profile['platform']} keeps Inkling as the second Voice-brain pick",
+          a.voice_brain_recommendations(bounded_spark_catalog, spark_profile) == [spark_qwen, spark_inkling])
+  inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x, ctx=65536)
+  trial_variant, _ = a.compatibility(bounded_spark_catalog, experimental_qwen, bounded_n1x, bounded_gpu)
   spark_rows = {row["id"]: row for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x, experimental=True)}
-  default_spark_ids = {row["id"] for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x)}
-check("the capped N1x selects 64K Inkling with the normal desktop reserve",
+  default_spark_rows = {row["id"]: row for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x)}
+check("the capped N1x falls back to Inkling when 64K is requested",
       inkling_pick == spark_inkling and inkling_variant["ctx"] == 65536
       and inkling_variant["peak_ram_gib"] + a.RESERVE_GIB <= bounded_n1x["ram_gib"]
       and "n1x_desktop_reserve_gib" not in inkling_variant)
-check("the 64K Voice recommendation is scoped to the 32 GB class",
-      voice_picks == [spark_inkling]
-      and not a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains"))
-check("Qwen4 fits the capped N1x only as an experimental preset",
-      spark_rows[spark_qwen]["available"] and spark_rows[spark_qwen]["experimental"]
-      and not spark_rows[spark_qwen]["best"]
-      and spark_qwen not in default_spark_ids)
-qwen_variant = bounded_spark_catalog.recipes[spark_qwen]["variant"][0]
-check("the experimental reserve applies only on N1x and still requires adequate RAM",
-      not a.fits(qwen_variant, bounded_n1x, dict(bounded_gpu, family="nvidia-gb10"))[0]
+check("the 64 GB Spark class ends Voice-brain inheritance",
+      not a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains"))
+check("the capped N1x lists 32K Qwen4 as the text recommendation",
+      default_spark_rows[spark_qwen]["available"] and default_spark_rows[spark_qwen]["best"])
+check("64K experimental Qwen4 fits by recipe ID and the listing offers the 32K build",
+      trial_variant is not None and trial_variant["ctx"] == 65536
+      and spark_rows[experimental_qwen]["experimental"] and not spark_rows[experimental_qwen]["available"]
+      and not spark_rows[experimental_qwen]["best"] and experimental_qwen not in default_spark_rows)
+qwen_recipe = bounded_spark_catalog.recipes[spark_qwen]
+qwen_variant = qwen_recipe["variant"][0]
+check("the reduced reserve follows the N1x platform and still requires adequate RAM",
+      a.fits(qwen_variant, bounded_n1x, bounded_gb10["gpus"][0])[0]
+      and not a.fits(qwen_variant, dict(bounded_gb10, ram_gib=bounded_n1x["ram_gib"]), bounded_gb10["gpus"][0])[0]
       and not a.fits(qwen_variant, dict(bounded_n1x, ram_gib=25), bounded_gpu)[0])
-check("a recommended recipe cannot lower the N1x desktop reserve",
-      any("allowed only on experimental recipes" in error for error in
-          a.validate_recipe(spark_qwen, dict(bounded_spark_catalog.recipes[spark_qwen], experimental=False),
+check("a non-experimental recipe must reserve at least 6 GiB on N1x",
+      any("must be at least 6" in error for error in
+          a.validate_recipe(spark_qwen, dict(qwen_recipe, variant=[dict(qwen_variant, n1x_desktop_reserve_gib=5)]),
+                            bounded_spark_catalog.runtimes)))
+check("a non-experimental recipe needs native N1x evidence to override the reserve",
+      any("requires an N1x measurement" in error for error in
+          a.validate_recipe(spark_qwen, dict(qwen_recipe, hardware=[dict(qwen_recipe["hardware"][0], gpu="nvidia-gb10")]),
                             bounded_spark_catalog.runtimes)))
 
 # Families that share a class may each have a measurement: a machine shows its own family's,
