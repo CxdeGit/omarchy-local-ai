@@ -316,8 +316,10 @@ for image_id, image_peak in (("flux2-klein-4b-sdcpp-cuda", 14.30), ("z-image-tur
 with patch.object(a.platform, "machine", return_value="aarch64"):
   for spark_profile in (bounded_n1x, bounded_gb10):
     for field in ("recipes", "voice_brains"):
-      pick, picked_variant, _, _ = a.resolve_best(bounded_spark_catalog, spark_profile, field=field)
-      check(f"{spark_profile['platform']} selects 32K Qwen4 for {field}", pick == spark_qwen and picked_variant["ctx"] == 32768)
+      pick, picked_variant, skipped, _ = a.resolve_best(bounded_spark_catalog, spark_profile, field=field)
+      check(f"{spark_profile['platform']} selects 32K Qwen4 for {field}",
+            pick == spark_qwen and picked_variant["ctx"] == 32768,
+            f"Selected {pick} at {picked_variant['ctx']} tokens, skipped {skipped!r}")
     check(f"{spark_profile['platform']} keeps Inkling as the second Voice-brain pick",
           a.voice_brain_recommendations(bounded_spark_catalog, spark_profile) == [spark_qwen, spark_inkling])
   inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x, ctx=65536)
