@@ -316,10 +316,10 @@ for image_id, image_peak in (("flux2-klein-4b-sdcpp-cuda", 14.30), ("z-image-tur
 with patch.object(a.platform, "machine", return_value="aarch64"):
   for spark_profile in (bounded_n1x, bounded_gb10):
     for field in ("recipes", "voice_brains"):
-      pick, picked_variant, skipped, _ = a.resolve_best(bounded_spark_catalog, spark_profile, field=field)
+      pick, picked_variant, skipped, spark_gpu = a.resolve_best(bounded_spark_catalog, spark_profile, field=field)
       check(f"{spark_profile['platform']} selects 32K Qwen4 for {field}",
             pick == spark_qwen and picked_variant["ctx"] == 32768,
-            f"Selected {pick} at {picked_variant['ctx']} tokens, skipped {skipped!r}")
+            f"Selected {pick} at {picked_variant['ctx']} tokens on {spark_gpu['family']}, skipped {skipped!r}")
     check(f"{spark_profile['platform']} keeps Inkling as the second Voice-brain pick",
           a.voice_brain_recommendations(bounded_spark_catalog, spark_profile) == [spark_qwen, spark_inkling])
   inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x, ctx=65536)
@@ -340,8 +340,9 @@ check("64K experimental Qwen4 fits by recipe ID and the listing offers the 32K b
       and not spark_rows[experimental_qwen]["best"] and experimental_qwen not in default_spark_rows)
 qwen_recipe = bounded_spark_catalog.recipes[spark_qwen]
 qwen_variant = qwen_recipe["variant"][0]
-check("the reduced reserve applies only on N1x and still requires adequate RAM",
-      not a.fits(qwen_variant, bounded_n1x, dict(bounded_gpu, family="nvidia-gb10"))[0]
+check("the reduced reserve follows the N1x platform and still requires adequate RAM",
+      a.fits(qwen_variant, bounded_n1x, bounded_gb10["gpus"][0])[0]
+      and not a.fits(qwen_variant, dict(bounded_gb10, ram_gib=bounded_n1x["ram_gib"]), bounded_gb10["gpus"][0])[0]
       and not a.fits(qwen_variant, dict(bounded_n1x, ram_gib=25), bounded_gpu)[0])
 check("a non-experimental recipe must reserve at least 6 GiB on N1x",
       any("must be at least 6" in error for error in

@@ -1760,7 +1760,8 @@ def fits(variant, profile, gpu):
   uma = _uma_vram_gib(gpu)
   total_ram = profile["ram_gib"] + uma
   reserve = RESERVE_GIB
-  if gpu["family"] == "nvidia-n1x":
+  # The firmware reservation belongs to the laptop platform.
+  if profile.get("platform") == "aarch64-n1x" and gpu.get("unified") and gpu_class(gpu["family"]) == "nvidia-gb10":
     reserve = variant.get("n1x_desktop_reserve_gib", RESERVE_GIB)
   if variant["peak_ram_gib"] + reserve > total_ram:
     return False, f"needs {variant['peak_ram_gib']:g} GiB RAM plus {reserve:g} GiB for the desktop, this machine has {total_ram:.1f}"
