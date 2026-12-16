@@ -304,6 +304,10 @@ with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
      patch.object(a, "meminfo", return_value={"MemTotal": 26_723_024 * 1024}):
   bounded_n1x = a.machine_profile()
 bounded_gpu = bounded_n1x["gpus"][0]
+for image_id, image_peak in (("flux2-klein-4b-sdcpp-cuda", 14.30), ("z-image-turbo-sdcpp-cuda", 15.65)):
+  image_variant, _ = a.pick_variant(bounded_spark_catalog.recipes[image_id], bounded_n1x, bounded_gpu)
+  check(f"{image_id} budgets for its 48 GB measured peak and still fits the 32 GB capped N1x",
+        image_variant is not None and image_variant["peak_ram_gib"] >= image_peak)
 with patch.object(a.platform, "machine", return_value="aarch64"):
   inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x)
   voice_picks = a.voice_brain_recommendations(bounded_spark_catalog, bounded_n1x)
