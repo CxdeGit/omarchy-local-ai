@@ -4,7 +4,6 @@ vendor = "qwen"
 architecture = "moe"
 input = ["text", "image"]
 reasoning_efforts = ["low", "high", "xhigh"]
-experimental = true
 
 [[hardware]]
 gpu = "nvidia-n1x"
