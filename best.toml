@@ -119,6 +119,19 @@ sv = ["kb-whisper-small-sv-cuda-voice"]
 zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
+# A 64 GB XPS 16 capped to 41.42–41.48 GiB ran Qwen4 IQ3_S at 64K and Inkling 2 Mini Q4_K_XL at 131K.
+# Qwen4 started replies faster, with a 0.74 s first-clause median across 40 Voice replays.
+[[class]]
+gpu = "nvidia-gb10"
+ram_class = 48
+recipes = ["qwen4-35b-a3b-compact-llamacpp-cuda-arm64", "inkling-2-mini-q4-llamacpp-cuda-arm64"]
+voice_brains = ["qwen4-35b-a3b-compact-llamacpp-cuda-arm64", "inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
+images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
+videos = ["minimax-h3-sdcpp-cuda-bounded"]
+music = ["ace-step-1.5-turbo-acestep-cuda"]
+[class.voice]
+da = ["edda-supertonic-voice-gb10"]
+
 # Inkling 2 Mini leads at 64 GB and fits in 41 GiB with one stream; Qwen4 35B-A3B follows in 36 GiB with the
 # full 262K window. In a blind-judged run of Omarchy's theme, plugin, app and game make tasks on an RTX 5090
 # Laptop, Qwen4 averaged 7.5 of 10 to Inkling 2 Mini's 6.6, a lead that is all one game Inkling left unbuilt:

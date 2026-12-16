@@ -3,7 +3,7 @@ measured_at = "2026-12-14"
 image = "ghcr.io/omacom/omarchy-local-ai/sdcpp-cuda@sha256:946494cb833b513f10916867779f2f3833b37b8eb5bc7f68a5fb486e64777274"
 load_seconds = 5.0
 fileset = "004c5cd45fc1b6f0"
-method = "tools/bench: 1 warmup, then 3 1024x1024 images through /v1/images/generations at the recipe's default steps, the median kept. A 64 GB Dell XPS 16 booted with mem=31396M and 25.49 GiB Linux-visible RAM. Five loaded Chrome tabs and a terminal stayed open in Omarchy. Available RAM reached a minimum of 9.03 GiB with the mounted-key launcher. The largest sampled drop from baseline was 11.84 GiB with that launcher and 13.20 GiB with the published image's environment-key launcher during the initial setup and run."
+method = "tools/bench: 1 warmup, then 3 1024x1024 images through /v1/images/generations at the recipe's default steps, the median kept. A 64 GB Dell XPS 16 booted with mem=31396M and 25.49 GiB Linux-visible RAM. Five loaded Chrome tabs and a terminal stayed open in Omarchy. Available RAM reached a minimum of 9.03 GiB with the mounted-key launcher. The largest sampled drop from baseline was 11.84 GiB with that launcher and 13.20 GiB with the published image's environment-key launcher during the initial setup and run. On 2026-12-16 the same pinned setup ran beside five Chrome tabs and a terminal on the 64 GB Dell booted with mem=48080M and 41.48 GiB visible. tools/bench recorded a 4.96 s median across three 1024x1024 images. Peak sampled model memory was 14.30 GiB, leaving 27.18 GiB outside the model."
 
 [machine]
 platform = "aarch64-n1x"

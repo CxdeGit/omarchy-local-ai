@@ -27,9 +27,9 @@ license = "apache-2.0"
 files = ["Qwen3-4B-Instruct-2507-Q8_0.gguf"]
 text_encoder = "Qwen3-4B-Instruct-2507-Q8_0.gguf"
 
-# Measured on the capped N1x: 13.3 GiB peak GPU memory, 7.07 s per 1024x1024 image.
+# The 48 GB capped N1x run measured a 15.65 GiB model peak.
 [[variant]]
-peak_ram_gib = 15
+peak_ram_gib = 16
 peak_gpu_gib = 15
 
 [server]
