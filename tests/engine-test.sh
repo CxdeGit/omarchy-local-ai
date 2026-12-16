@@ -296,6 +296,13 @@ with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus",
     check(f"{spark_platform} retains the 64 GB text and video picks at 57.52 GiB visible",
           stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "inkling-2-mini-tensorfold"
           and a.resolve_best(bounded_spark_catalog, stock_spark, field="videos")[0] == "minimax-h3-sdcpp-cuda")
+    voice_pick, voice_variant, _, _ = a.resolve_best(bounded_spark_catalog, stock_spark, field="voice_brains")
+    check(f"{spark_platform} selects the 262K 41 GiB Inkling Voice preset at 57.52 GiB visible",
+          voice_pick == "inkling-2-mini-tensorfold" and voice_variant["ctx"] == 262144
+          and voice_variant["peak_ram_gib"] == 41)
+    check(f"{spark_platform} offers Inkling then Qwen4 for Voice at 64 GB",
+          a.voice_brain_recommendations(bounded_spark_catalog, stock_spark)
+          == ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"])
 spark_qwen = "qwen4-35b-a3b-iq3xxs-llamacpp-cuda-arm64"
 experimental_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
 spark_inkling = "inkling-2-mini-iq3s-llamacpp-cuda-arm64"
@@ -330,9 +337,6 @@ check("the capped N1x falls back to Inkling when 64K is requested",
       inkling_pick == spark_inkling and inkling_variant["ctx"] == 65536
       and inkling_variant["peak_ram_gib"] + a.RESERVE_GIB <= bounded_n1x["ram_gib"]
       and "n1x_desktop_reserve_gib" not in inkling_variant)
-check("the 64 GB Spark class recommends Inkling first for Voice with Qwen4 as the fallback",
-      a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains")["voice_brains"]
-      == ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"])
 check("the capped N1x lists 32K Qwen4 as the text recommendation",
       default_spark_rows[spark_qwen]["available"] and default_spark_rows[spark_qwen]["best"])
 check("64K experimental Qwen4 fits by recipe ID and the listing offers the 32K build",
@@ -2967,6 +2971,11 @@ for machine, host in (("x86_64", "x86"), ("aarch64", "aarch64")):
   with patch.object(a.platform, "machine", return_value=machine):
     offered = {row["id"] for row in a.recipe_listing(offload_catalog, offload_profile, experimental=True)
                if row["available"] and row["id"] in offload_ids}
+    if machine == "x86_64":
+      voice_pick, voice_variant, _, _ = a.resolve_best(offload_catalog, offload_profile, field="voice_brains")
+      check("the RTX 4090 selects the 64K Inkling offload Voice preset",
+            voice_pick == "inkling-2-mini-llamacpp-cuda-offload" and voice_variant["ctx"] == 65536
+            and a.voice_brain_recommendations(offload_catalog, offload_profile) == [voice_pick])
   check(f"CUDA expert offload availability follows the host architecture on {machine}",
         offered == (offload_ids if machine == "x86_64" else set()), repr(offered))
 
