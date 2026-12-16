@@ -2972,6 +2972,9 @@ for machine, host in (("x86_64", "x86"), ("aarch64", "aarch64")):
     offered = {row["id"] for row in a.recipe_listing(offload_catalog, offload_profile, experimental=True)
                if row["available"] and row["id"] in offload_ids}
     if machine == "x86_64":
+      text_pick, text_variant, _, _ = a.resolve_best(offload_catalog, offload_profile)
+      check("the RTX 4090 selects the 64K Inkling offload text preset",
+            text_pick == "inkling-2-mini-llamacpp-cuda-offload" and text_variant["ctx"] == 65536)
       voice_pick, voice_variant, _, _ = a.resolve_best(offload_catalog, offload_profile, field="voice_brains")
       check("the RTX 4090 selects the 64K Inkling offload Voice preset",
             voice_pick == "inkling-2-mini-llamacpp-cuda-offload" and voice_variant["ctx"] == 65536
