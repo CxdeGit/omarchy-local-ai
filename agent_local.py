@@ -96,7 +96,7 @@ if ! log=$(limine-mkinitcpio 2>&1) || grep -q 'mkinitcpio failed for kernel' <<<
   exit 1
 fi
 """
-RAM_CLASSES = (32, 64, 96, 128, 192, 256, 512)
+RAM_CLASSES = (32, 48, 64, 96, 128, 192, 256, 512)
 VRAM_CLASSES = (8, 10, 12, 16, 24, 32, 48, 80, 96)
 STANDARD_INPUTS = ("model", "draft", "text_encoder", "vae", "audio_vae", "lora", "ctx", "alias", "key", "temperature", "top_p", "top_k")
 # The files a recipe's artifacts can name, each reaching the server through the runtime input of
@@ -720,9 +720,9 @@ def raise_gpu_memory(variant, gpu, detach=False):
     raise LocalError("Couldn't raise the GPU memory limit (see above)")
 
 
-def ram_class(ram_gib):
+def ram_class(ram_gib, *, spark=False):
   for size in RAM_CLASSES:
-    if ram_gib <= size:
+    if ram_gib <= size and (size != 48 or spark):
       return size
   return RAM_CLASSES[-1]
 
@@ -744,7 +744,8 @@ def machine_profile():
   else:
     gpus.extend(nvidia_gpus())
   uma_vram = sum(_uma_vram_gib(gpu) for gpu in gpus)
-  profile = {"platform": platform, "ram_gib": round(ram, 2), "ram_class": ram_class(ram + uma_vram), "gpus": gpus}
+  profile = {"platform": platform, "ram_gib": round(ram, 2),
+             "ram_class": ram_class(ram + uma_vram, spark=platform in NVIDIA_UNIFIED_FAMILIES), "gpus": gpus}
   pair = cached_pair(profile)
   if pair:
     local = next(gpu for gpu in gpus if gpu["family"] in PAIR_FAMILIES)
@@ -980,7 +981,7 @@ def record_pair(profile, peer):
   """Records the machine link setup joined to this one, as SSH reaches it over the cable, once it
   shows a GB10 of this machine's RAM class with a RoCE device on the route to it."""
   node = pair_python(peer, "node()", timeout=8)
-  if "GB10" not in node.get("gpu", "") or ram_class(gib(node["ram_total"])) != profile["ram_class"]:
+  if "GB10" not in node.get("gpu", "") or ram_class(gib(node["ram_total"]), spark=True) != profile["ram_class"]:
     raise LocalError(f"{peer} isn't a DGX Spark of this one's memory ({node.get('gpu') or 'no GPU'}, {gib(node['ram_total']):.0f} GiB)")
   side = _fabric(peer_address(peer))
   if not side or not side.get("hca"):

@@ -264,7 +264,38 @@ check("an N1x laptop has a unified NVIDIA GPU of its own family", n1x["ram_class
 spark = dict(recipe, hardware=[{"gpu": "nvidia-gb10", "measured": "measurements/model.toml"}])
 check("an N1x runs what a GB10 with the same memory runs", a.runtime_supports(dict(runtime, gpus=["nvidia-gb10"]), n1x["gpus"][0]) and a.match_class({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128)]}, n1x, n1x["gpus"][0]) is not None)
 check("best treats the N1x and GB10 as one class", any("same selectors" in e for e in a.validate_best({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128, recipes=["spark"]), dict(entry, gpu="nvidia-n1x", ram_class=128, recipes=["spark"])]}, {"spark": spark})))
+spark_48 = dict(entry, gpu="nvidia-gb10", ram_class=48, recipes=["spark"])
+check("best accepts the 48 GB RTX Spark class", not a.validate_best({"class": [spark_48]}, {"spark": spark}))
 bounded_spark_catalog = a.load_catalog()
+spark_48_picks = {
+    "recipes": "qwen4-35b-a3b-compact-llamacpp-cuda-arm64",
+    "voice_brains": "qwen4-35b-a3b-compact-llamacpp-cuda-arm64",
+    "images": "flux2-klein-4b-sdcpp-cuda",
+    "videos": "minimax-h3-sdcpp-cuda-bounded",
+    "music": "ace-step-1.5-turbo-acestep-cuda",
+}
+with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
+     patch.object(a, "nvidia_gpus", return_value=[]), patch.object(a, "cached_pair", return_value=None), \
+     patch.object(a.platform, "machine", return_value="aarch64"), \
+     patch.object(a, "meminfo", return_value={"MemTotal": 43_494_088 * 1024}):
+  for spark_platform in ("aarch64-n1x", "aarch64-gb10", "x86"):
+    with patch.object(a, "platform_name", return_value=spark_platform):
+      capped_spark = a.machine_profile()
+      with patch.object(a, "meminfo", return_value={"MemTotal": 60_315_896 * 1024}):
+        stock_spark = a.machine_profile()
+    if spark_platform == "x86":
+      check("other platforms still classify 41.48 GiB of visible RAM as 64 GB", capped_spark["ram_class"] == 64)
+      continue
+    check(f"{spark_platform} classifies 41.48 GiB visible as 48 GB", capped_spark["ram_class"] == 48)
+    for field, recipe_id in spark_48_picks.items():
+      check(f"{spark_platform} selects the 48 GB Spark pick for {field}",
+            a.resolve_best(bounded_spark_catalog, capped_spark, field=field)[0] == recipe_id)
+    for spark_profile in (capped_spark, stock_spark):
+      check(f"{spark_platform} retains the GPU Danish voice at {spark_profile['ram_class']} GB",
+            a.resolve_best(bounded_spark_catalog, spark_profile, field="voice", language="da")[0] == "edda-supertonic-voice-gb10")
+    check(f"{spark_platform} retains the 64 GB text and video picks at 57.52 GiB visible",
+          stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "inkling-2-mini-tensorfold"
+          and a.resolve_best(bounded_spark_catalog, stock_spark, field="videos")[0] == "minimax-h3-sdcpp-cuda")
 spark_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
 spark_inkling = "inkling-2-mini-iq3s-llamacpp-cuda-arm64"
 with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
@@ -3026,7 +3057,8 @@ with patch.object(a, "resolve_model", return_value=dict(voice_manifest, gpu=gpu[
      patch.object(a, "unit_active", return_value=False), patch.object(a, "unit_props", return_value={"ActiveState": "inactive"}), \
      patch.object(a, "stop_requested", side_effect=[False, False, True]) as stopping, \
      patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "repair_unit_hooks"), \
-     patch.object(a, "check_headroom", return_value=(24, 24)), patch.object(a, "peer_free_gib"), \
+     patch.object(a, "free_memory", return_value=(24, 24)), patch.object(a, "check_headroom", return_value=(24, 24)), \
+     patch.object(a, "peer_free_gib"), \
      patch.object(a, "write_status"), patch.object(a, "systemctl") as start_voice_unit:
   result = a._start(voice_reuse, brain_catalog, profile)
 check("Voice honors a stop immediately before submitting its start job",
