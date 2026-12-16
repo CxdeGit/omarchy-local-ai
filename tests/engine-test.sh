@@ -330,8 +330,9 @@ check("the capped N1x falls back to Inkling when 64K is requested",
       inkling_pick == spark_inkling and inkling_variant["ctx"] == 65536
       and inkling_variant["peak_ram_gib"] + a.RESERVE_GIB <= bounded_n1x["ram_gib"]
       and "n1x_desktop_reserve_gib" not in inkling_variant)
-check("the 64 GB Spark class ends Voice-brain inheritance",
-      not a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains"))
+check("the 64 GB Spark class recommends Inkling first for Voice with Qwen4 as the fallback",
+      a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains")["voice_brains"]
+      == ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"])
 check("the capped N1x lists 32K Qwen4 as the text recommendation",
       default_spark_rows[spark_qwen]["available"] and default_spark_rows[spark_qwen]["best"])
 check("64K experimental Qwen4 fits by recipe ID and the listing offers the 32K build",
