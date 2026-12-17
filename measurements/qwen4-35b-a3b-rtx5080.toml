@@ -1,10 +1,10 @@
 recipe = "qwen4-35b-a3b-rtx5080"
 measured_at = "2026-12-17"
 image = "ghcr.io/omacom/omarchy-local-ai/llamacpp-cuda-x86@sha256:ce7af30306e78613a5c90aa409737e7bc3c94b0b0442af05b2954236ae8a47c7"
-ctx = 65536
-load_seconds = 2.85
+ctx = 131072
+load_seconds = 9.06
 fileset = "1c7cc47b112cd230"
-method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed. The physical RTX 5080 drove a live desktop. With 28 CPU expert layers the benchmark peaked at 10.22 GiB CUDA process memory, 1.19 GiB anonymous RAM and 21.23 GiB total process PSS including mapped files. At 32K it decoded 87.2, 76.9 and 312.3 tok/s, with a 32.53 s first token on 31,716 tokens and 9.57 GiB peak VRAM. At 64K with 24 CPU expert layers it decoded 96.2, 85.1 and 353.8 tok/s, with a 28.50 s first token and 11.85 GiB peak VRAM. The 64K text gate and 34,768-token vision probe reached 10.56 GiB VRAM and 23.57 GiB total process PSS including mapped files. The three English Voice repetitions covered 387 cases with first-clause p50/p90 of 0.85/2.68 s, 10.36 GiB peak VRAM and 21.16 GiB total process PSS. Voice reached the 21 GiB no-swap cgroup limit with 2.89 GiB peak anonymous RAM and at least 21.87 GiB of Linux MemAvailable. The 22 GiB host fit estimate adds 1 GiB to the tested cgroup limit. The server stopped cleanly with no OOM."
+method = "tools/bench: two warmups, then a short prompt, a 31,716-token prompt from bench/context.txt and a code-copying edit, temperature 0, thinking off, up to 512 output tokens. The RTX 5080 drove a live desktop using 2,368 MiB at startup. This record times the 28-layer CPU expert offload in a cold-cache 12 GiB model cgroup to emulate a 16 GB host with 4 GiB in use by the desktop. The 135-second trial peaked at 11.48 GiB GPU memory and 1.20 GiB anonymous RAM. Reclaimable mapped weights brought total process PSS to 12.19 GiB. The model and host recorded zero new swap writes and no OOM. The 7 GiB host fit budget leaves room above the measured anonymous footprint, including prior workloads such as Voice with 2.89 GiB peak anonymous RAM. The 21 GiB cgroup run at the same context decoded 88.3, 75.7 and 327.1 tok/s with a 33.60 s first token. It passed five retrieval probes at about 125K input tokens and the 2048×1536 color probe at 11.81 GiB peak VRAM. That 12-minute run had zero model swap or OOM and 159 MiB of host swap writes. The 64K control decoded 87.3, 75.5 and 321.0 tok/s with a 33.61 s first token. Its text gate scored 242 of 250 GSM8K, 160 of 164 HumanEval and 10 of 10 Needle64K. It scored 88.39 over three English Voice repetitions with 0.85/2.68 s first-clause p50/p90."
 
 [machine]
 platform = "x86"
@@ -17,34 +17,34 @@ cpu = "AMD Ryzen 9 9900X3D 12-Core Processor"
 gpu_driver = "620.85.02"
 
 [memory]
-observed_at_load_gib = 2.86
-min_available_during_bench_gib = 23.9
+observed_at_load_gib = 12.0
+min_available_during_bench_gib = 23.2
 total_gib = 30.4
-peak_gpu_gib = 10.2
+peak_gpu_gib = 11.5
 
 [short]
 prompt_tokens = 52
 completion_tokens = 143
-ttft_s = 0.17
-prefill_tok_s = 303.3
-decode_tok_s = 87.3
-total_s = 1.8
+ttft_s = 0.51
+prefill_tok_s = 102.5
+decode_tok_s = 60.1
+total_s = 2.87
 
 [long]
 prompt_tokens = 31716
 completion_tokens = 512
-ttft_s = 33.61
-prefill_tok_s = 943.6
-decode_tok_s = 75.5
-total_s = 40.38
+ttft_s = 66.28
+prefill_tok_s = 478.5
+decode_tok_s = 52.3
+total_s = 76.04
 
 [edit]
 prompt_tokens = 2317
 completion_tokens = 512
-ttft_s = 2.62
-prefill_tok_s = 883.0
-decode_tok_s = 321.0
-total_s = 4.22
+ttft_s = 7.94
+prefill_tok_s = 292.0
+decode_tok_s = 137.3
+total_s = 11.66
 
 [[artifacts]]
 repo = "unsloth/Qwen4-35B-A3B-GGUF"

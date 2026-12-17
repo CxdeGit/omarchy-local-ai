@@ -647,6 +647,34 @@ check("discrete NVIDIA GPUs parse name, VRAM, vram_class and unified=False",
           ("nvidia-rtx4090", 24, False),
           ("nvidia-rtx5090", 32, False),
       ], str(nv_cards))
+with patch.object(a, "_nvidia_smi", return_value=[
+    "0, NVIDIA GeForce RTX 5070 Ti, 16303, 12.0, GPU-4444",
+    "1, NVIDIA GeForce RTX 5060 Ti, 16303, 12.0, GPU-5555",
+    "2, NVIDIA GeForce RTX 5060 Ti, 8151, 12.0, GPU-6666",
+    "3, NVIDIA GeForce RTX 4060 Ti, 16303, 8.9, GPU-7777",
+]):
+  blackwell_cards = a.nvidia_gpus()
+blackwell_text = {"gpu": "nvidia-blackwell-16gb", "vram_class": 16, "recipes": ["text"]}
+rtx5060_media = {"gpu": "nvidia-rtx5060-ti", "vram_class": 16, "images": ["image"]}
+blackwell_best = {"class": [blackwell_text, rtx5060_media]}
+check("16 GB Blackwell cards share text recommendations without inheriting another card's images",
+      a.match_class(blackwell_best, {}, blackwell_cards[0]) == blackwell_text
+      and a.match_class(blackwell_best, {}, blackwell_cards[1]) == blackwell_text
+      and a.match_class(blackwell_best, {}, blackwell_cards[2]) is None
+      and a.match_class(blackwell_best, {}, blackwell_cards[3]) is None
+      and a.match_class(blackwell_best, {}, blackwell_cards[0], "images") is None
+      and a.match_class(blackwell_best, {}, blackwell_cards[1], "images") == rtx5060_media)
+blackwell_catalog = a.load_catalog()
+for ram, visible, brain in (
+    (32, 30.45, "qwen4-35b-a3b-basalt-rtx5080"),
+    (16, 15.2, "qwen4-35b-a3b-rtx5080"),
+):
+  blackwell = blackwell_cards[0]
+  blackwell_profile = {"platform": "x86", "ram_class": ram, "ram_gib": visible, "gpus": [blackwell]}
+  for field in ("recipes", "voice_brains"):
+    pick, variant, _, _ = a.resolve_best(blackwell_catalog, blackwell_profile, blackwell, field=field)
+    check(f"5070 Ti with {ram} GB RAM selects {brain} at 128K for {field}",
+          pick == brain and variant["ctx"] == 131072, str((pick, variant)))
 with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", return_value=[]), \
      patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "nvidia_gpus", side_effect=AssertionError("unified platform should not probe discrete nvidia")), \
      patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}):

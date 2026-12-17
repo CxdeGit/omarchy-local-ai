@@ -1,5 +1,5 @@
 # The recommendation per hardware class, in order. `use best` picks the first recipe in the
-# gpu/ram_class pair that fits the machine; later entries are fallbacks for static reasons only.
+# GPU and memory class that fits the machine. Later entries are fallbacks for static fit.
 # A bigger machine takes each kind's list from the nearest smaller class of its GPU that has one,
 # until its own class lists that kind. An empty list ends inheritance for that kind.
 # Kept by hand, and what the agents panel puts forward: any recipe whose runtime runs on a machine
@@ -295,12 +295,13 @@ sv = ["kb-whisper-small-sv-cuda-voice", "whisper-turbo-sv-cuda-voice"]
 zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
-# Qwen4 IQ4_XS scored 88.39 over three English Voice repetitions with a 0.85 s median first clause.
+# Qwen4 Basalt leads on systems with 30 GiB of visible RAM. The llama.cpp fallback needs 15 GiB.
+# Both run at 128K. The llama.cpp build scored 88.39 over three English Voice repetitions at 64K.
 [[class]]
-gpu = "nvidia-rtx5080"
+gpu = "nvidia-blackwell-16gb"
 vram_class = 16
-recipes = ["qwen4-35b-a3b-rtx5080"]
-voice_brains = ["qwen4-35b-a3b-rtx5080"]
+recipes = ["qwen4-35b-a3b-basalt-rtx5080", "qwen4-35b-a3b-rtx5080"]
+voice_brains = ["qwen4-35b-a3b-basalt-rtx5080", "qwen4-35b-a3b-rtx5080"]
 
 # On an RTX 5060 Ti (16 GB VRAM, also driving the desktop), FLUX.2 Klein 4B (10.7 GiB, 4.4 s an image)
 # and ACE-Step 1.5 Turbo (6.6 GiB, a 180 s song in 26 s) via CUDA. Z-Image Turbo peaks at 13.4 GiB, more

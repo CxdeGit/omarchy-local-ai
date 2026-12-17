@@ -201,6 +201,11 @@ INTEL_MEMORY_SHARE = 0.75
 NVIDIA_UNIFIED_FAMILIES = {"aarch64-gb10": "nvidia-gb10", "aarch64-n1x": "nvidia-n1x"}
 # Families that share recipes, qualification and recommendations: only memory sets them apart.
 GPU_CLASSES = {"nvidia-n1x": "nvidia-gb10"}
+BLACKWELL_16GB_CLASS = "nvidia-blackwell-16gb"
+# The catalog uses physical measurements from these GPU families to qualify the shared list.
+BLACKWELL_16GB_FAMILIES = (
+  "nvidia-rtx5060-ti", "nvidia-rtx5070-ti", "nvidia-rtx5080", "nvidia-rtx5080-laptop",
+)
 
 
 def gpu_class(family):
@@ -1576,7 +1581,11 @@ def validate_best(best, recipes, root=None, runtimes=None):
       continue
     if "platform" in entry:
       errors.append(f"{where}.platform: not a class selector; use gpu and ram_class or vram_class")
-    selectors = (gpu_class(entry.get("gpu")), mem_class)
+    family = gpu_class(entry["gpu"])
+    if family == BLACKWELL_16GB_CLASS and mem_class != ("vram_class", 16):
+      errors.append(f"{where}: {family} needs vram_class = 16")
+    measured_families = BLACKWELL_16GB_FAMILIES if family == BLACKWELL_16GB_CLASS else (family,)
+    selectors = (family, mem_class)
     if selectors in seen:
       errors.append(f"{where}: same selectors as class[{seen[selectors]}]")
     seen[selectors] = index
@@ -1625,7 +1634,7 @@ def validate_best(best, recipes, root=None, runtimes=None):
       qualified = [
         hw
         for hw in (recipe.get("hardware") if isinstance(recipe.get("hardware"), list) else []) if isinstance(hw, dict)
-        and gpu_class(hw.get("gpu")) == gpu_class(entry.get("gpu"))
+        and gpu_class(hw.get("gpu")) in measured_families
       ]
       if not qualified:
         errors.append(f"{where}: recipe '{name}' has no measured [[hardware]] entry for this GPU")
@@ -1850,18 +1859,25 @@ def match_class(best, profile, gpu, field="recipes", language="en"):
   (ram_class for unified GPUs, vram_class for discrete GPUs), or, where that lists none,
   the nearest smaller memory class of the same GPU that does. A bigger machine recommends what
   a smaller one does until best.toml says otherwise, so a recommendation needs measuring only
-  on the smallest machine that makes it."""
+  on the smallest machine that makes it. At equal VRAM a discrete family's own
+  list takes precedence over a shared class for that kind."""
   want_kind, want_size = gpu_memory_class(profile, gpu)
+  family = gpu_class(gpu["family"])
+  families = {family}
+  if ((want_kind, want_size) == ("vram_class", 16) and gpu.get("vendor") == "nvidia"
+      and _parse_compute_cap(gpu.get("compute_cap")) == (12, 0)):
+    families.add(BLACKWELL_16GB_CLASS)
   same = []
   for entry in best.get("class", []):
-    if gpu_class(entry["gpu"]) != gpu_class(gpu["family"]) or field not in entry:
+    entry_gpu = gpu_class(entry["gpu"])
+    if entry_gpu not in families or field not in entry:
       continue
     if field == "voice" and entry[field] and not class_recipes(entry, field, language):
       continue
     mem = entry_memory_class(entry)
     if mem and mem[0] == want_kind and mem[1] <= want_size:
-      same.append((mem[1], entry))
-  match = max(same, key=lambda pair: pair[0], default=(0, {}))[1]
+      same.append((mem[1], entry_gpu == family, entry))
+  match = max(same, key=lambda candidate: candidate[:2], default=(0, False, {}))[2]
   return match if class_recipes(match, field, language) else None
 
 
