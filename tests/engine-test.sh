@@ -2982,6 +2982,20 @@ for machine, host in (("x86_64", "x86"), ("aarch64", "aarch64")):
   check(f"CUDA expert offload availability follows the host architecture on {machine}",
         offered == (offload_ids if machine == "x86_64" else set()), repr(offered))
 
+arc_voice_gpu = {"vendor": "intel", "family": "intel-arc-b390", "unified": True,
+                 "memory_gib": 22.9, "max_memory_gib": 22.9}
+arc_voice_profile = {"platform": "x86", "ram_gib": 30.9, "ram_class": 32, "gpus": [arc_voice_gpu]}
+arc_voice_ids = ["qwen4-35b-a3b-iq3s-64k-llamacpp-arc", "inkling-2-mini-iq3s-64k-llamacpp-arc"]
+with patch.object(a.platform, "machine", return_value="x86_64"):
+  arc_voice_pick, arc_voice_variant, _, _ = a.resolve_best(offload_catalog, arc_voice_profile, field="voice_brains")
+  check("32 GB Arc B390 recommends both tested Voice brains in first-clause order",
+        arc_voice_pick == arc_voice_ids[0] and arc_voice_variant["ctx"] == 65536
+        and a.voice_brain_recommendations(offload_catalog, arc_voice_profile) == arc_voice_ids)
+  larger_arc_profile = dict(arc_voice_profile, ram_gib=128, ram_class=128)
+  check("128 GB Arc B390 takes the 131K Inkling text profile",
+        a.match_class(offload_catalog.best, larger_arc_profile, arc_voice_gpu)["recipes"] == ["inkling-2-mini-llamacpp"]
+        and a.voice_brain_recommendations(offload_catalog, larger_arc_profile) == [])
+
 # An experimental recipe is kept for trying by name: listed once set up or when asked for, never recommended.
 trial = dict(copy.deepcopy(recipe), experimental=True)
 trial_catalog = SimpleNamespace(root=str(repo), recipes={"model": recipe, "trial": trial}, runtimes=both, best=images_best)

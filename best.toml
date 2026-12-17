@@ -162,13 +162,24 @@ recipes = ["deepseek-v4.1-flash-tensorfold-pair", "glm-5.3-flash-tensorfold-pair
 # On an Arc B390 a mixture-of-experts model is the sweet spot (a dense 27B runs at 5 tok/s).
 # Inkling 2 Mini leads on agentic coding and vision
 # and ISTA-DASLab's GSQ-RCO IQ3_S build fits in 32 GB (~18 GiB at load, 131K context), alongside image
-# and music generation via Vulkan. Bigger Arc B390 classes inherit these picks. Qwen3.6 35B-A3B is retired.
+# and music generation via Vulkan. Bigger Arc B390 classes inherit the text, image and music picks.
+# Qwen3.6 35B-A3B is retired.
 [[class]]
 gpu = "intel-arc-b390"
 ram_class = 32
 recipes = ["inkling-2-mini-llamacpp"]
+# Inkling's paired 64K Voice lead was 0.60 points with a 90% interval of -1.16 to 2.45.
+# Qwen4 reached the first clause in 1.99 s against Inkling's 10.84 s.
+voice_brains = ["qwen4-35b-a3b-iq3s-64k-llamacpp-arc", "inkling-2-mini-iq3s-64k-llamacpp-arc"]
 images = ["flux2-klein-4b-sdcpp", "z-image-turbo-sdcpp"]
 music = ["ace-step-1.5-turbo-acestep"]
+
+# The Voice qualification covers classes below 128 GB.
+[[class]]
+gpu = "intel-arc-b390"
+ram_class = 128
+recipes = ["inkling-2-mini-llamacpp"]
+voice_brains = []
 
 # On an Arc 140V (Lunar Lake, Core Ultra 200V, PCI 0x64a0), Inkling 2 Mini's GSQ-RCO IQ3_S build
 # with DFlash2 runs via Vulkan ANV in ~20 GiB at load at 131K context (18.2 tok/s short decode,
