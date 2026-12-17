@@ -1,5 +1,5 @@
 name = "Qwen4 35B-A3B"
-runtime = "llamacpp-cuda-x86-keyfile"
+runtime = "llamacpp-cuda-x86-keyfile-rtx5070l"
 vendor = "qwen"
 architecture = "moe"
 input = ["text", "image"]
@@ -27,7 +27,7 @@ files = ["mmproj-Qwen4-35B-A3B-Q8_0.gguf"]
 
 [[variant]]
 ctx = 131072
-peak_ram_gib = 21
+peak_ram_gib = 22
 peak_gpu_gib = 11.5
 
 [sampling]
