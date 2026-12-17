@@ -40,7 +40,6 @@ temperature = 1.0
 top_p = 0.95
 top_k = 20
 
-# Moving 28 expert layers to RAM leaves 1.62 GiB more VRAM for the desktop than moving 24 at 64K.
 [server]
 args = ["--gpu-layers", "all", "--parallel", "1", "--flash-attn", "on", "--jinja",
         "--batch-size", "512", "--ubatch-size", "512", "--fit", "off", "--cache-ram", "0",
