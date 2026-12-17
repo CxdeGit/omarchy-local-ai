@@ -25,7 +25,8 @@ revision = "3491e7cd686ae33d406931faf76db98fc6cb9c06"
 license = "apache-2.0"
 files = ["mmproj-Qwen4-35B-A3B-Q8_0.gguf"]
 
-# These ceilings come from the bounded Framework Desktop test harness.
+# On the bounded Framework Desktop, HumanEval fell from 159/164 at 64K to 156 at 80K and 155 at 96K.
+# The 112K trials missed retrieval cases, and the 128K trials regressed on retrieval, math or code.
 [[variant]]
 ctx = 65536
 peak_ram_gib = 23

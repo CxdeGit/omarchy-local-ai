@@ -317,8 +317,8 @@ with patch.object(a.platform, "machine", return_value="aarch64"):
   for spark_profile in (bounded_n1x, bounded_gb10):
     for field in ("recipes", "voice_brains"):
       pick, picked_variant, skipped, spark_gpu = a.resolve_best(bounded_spark_catalog, spark_profile, field=field)
-      check(f"{spark_profile['platform']} selects 32K Qwen4 for {field}",
-            pick == spark_qwen and picked_variant["ctx"] == 32768,
+      check(f"{spark_profile['platform']} selects 128K Qwen4 for {field}",
+            pick == spark_qwen and picked_variant["ctx"] == 131072,
             f"Selected {pick} at {picked_variant['ctx']} tokens on {spark_gpu['family']}, skipped {skipped!r}")
     check(f"{spark_profile['platform']} keeps Inkling as the second Voice-brain pick",
           a.voice_brain_recommendations(bounded_spark_catalog, spark_profile) == [spark_qwen, spark_inkling])
@@ -332,9 +332,9 @@ check("the capped N1x falls back to Inkling when 64K is requested",
       and "n1x_desktop_reserve_gib" not in inkling_variant)
 check("the 64 GB Spark class ends Voice-brain inheritance",
       not a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains"))
-check("the capped N1x lists 32K Qwen4 as the text recommendation",
+check("the capped N1x lists Qwen4 IQ3_XXS as the text recommendation",
       default_spark_rows[spark_qwen]["available"] and default_spark_rows[spark_qwen]["best"])
-check("64K experimental Qwen4 fits by recipe ID and the listing offers the 32K build",
+check("64K experimental Qwen4 fits by recipe ID and the listing offers IQ3_XXS",
       trial_variant is not None and trial_variant["ctx"] == 65536
       and spark_rows[experimental_qwen]["experimental"] and not spark_rows[experimental_qwen]["available"]
       and not spark_rows[experimental_qwen]["best"] and experimental_qwen not in default_spark_rows)
@@ -468,10 +468,10 @@ full_variant = {"peak_ram_gib": 4, "peak_gpu_gib": 15}
 offload_variant = {"peak_ram_gib": 14, "peak_gpu_gib": 8, "args": ["--offload-to-cpu"]}
 shared_card = {"kind": "image", "variant": [full_variant, offload_variant]}
 card_profile = dict(big_card, gpus=[card_16])
-def roomy(recipe, variant, free_vram, held=0.0, gpu=card_16, profile=card_profile):
+def roomy(recipe, variant, free_vram, held=0.0, gpu=card_16, profile=card_profile, allow_shorter=False):
   with (patch.object(a, "free_memory", return_value=(40.0, free_vram)),
         patch.object(a, "local_held_vram_gib", return_value=held)):
-    return a.roomy_variant(recipe, variant, profile, gpu)
+    return a.roomy_variant(recipe, variant, profile, gpu, allow_shorter=allow_shorter)
 check("a card with room for the largest variant keeps it, counting what running models would free",
       a.pick_variant(shared_card, card_profile, card_16)[0] is full_variant
       and roomy(shared_card, full_variant, 15.2) is full_variant
@@ -486,6 +486,22 @@ check("the largest variant stays where no other fits the room, the RAM, or the s
       and roomy({"variant": [dict(full_variant, ctx=65536), dict(offload_variant, ctx=32768)]}, full_variant, 13.6) is full_variant)
 check("a unified GPU, whose desktop shares its RAM by design, is left alone",
       roomy(shared_card, full_variant, 13.6, gpu=found_amd[1], profile=apu_profile) is full_variant)
+rtx_laptop = dict(amd_card, vendor="nvidia", family="nvidia-rtx5090-laptop")
+laptop_profile = dict(big_card, gpus=[rtx_laptop])
+laptop_qwen = bounded_spark_catalog.recipes["qwen4-35b-a3b-llamacpp-cuda-x86"]
+laptop_variant, _ = a.pick_variant(laptop_qwen, laptop_profile, rtx_laptop)
+check("a busy RTX 5090 Laptop uses 96K when the context was left to the engine",
+      laptop_variant["ctx"] == 131072
+      and roomy(laptop_qwen, laptop_variant, 23.45, gpu=rtx_laptop, profile=laptop_profile, allow_shorter=True) is laptop_variant
+      and roomy(laptop_qwen, laptop_variant, 23.2, gpu=rtx_laptop, profile=laptop_profile, allow_shorter=True)["ctx"] == 98304
+      and roomy(laptop_qwen, laptop_variant, 23.2, gpu=rtx_laptop, profile=laptop_profile) is laptop_variant)
+rtx_desktop = dict(amd_card, vendor="nvidia", family="nvidia-rtx4090")
+smaller_rtx = dict(card_16, vendor="nvidia", family="nvidia-rtx5080")
+for offload_id in ("qwen4-35b-a3b-llamacpp-cuda-offload", "inkling-2-mini-llamacpp-cuda-offload"):
+  offload_recipe = bounded_spark_catalog.recipes[offload_id]
+  check(f"{offload_id} uses 128K on the measured RTX 4090 and 64K on a 16 GiB card",
+        a.pick_variant(offload_recipe, dict(big_card, gpus=[rtx_desktop]), rtx_desktop)[0]["ctx"] == 131072
+        and a.pick_variant(offload_recipe, dict(card_profile, gpus=[smaller_rtx]), smaller_rtx)[0]["ctx"] == 65536)
 with (patch.object(a, "known_models", return_value=["running", "stopping", "idle"]),
       patch.object(a, "unit_props", side_effect=lambda rid, *_: {
         "running": {"ActiveState": "active", "ControlGroup": "/running"},

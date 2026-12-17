@@ -1817,19 +1817,22 @@ def local_held_vram_gib(gpu):
   return gib(held)
 
 
-def roomy_variant(recipe, variant, profile, gpu):
+def roomy_variant(recipe, variant, profile, gpu, *, allow_shorter=False):
   """The variant to set up on a discrete card that something besides local models shares, such
   as the desktop it drives. Fit goes by the card's size, so the largest variant can fit a card
   and never what the desktop leaves of it: a 15 GiB variant on a 16 GB card whose desktop holds
-  2. Stopping every local model wouldn't make that room, so the next variant at the same context
-  that fits what the card can give is the one to set up, and the first stays where none does."""
+  2. Stopping every local model wouldn't make that room, so use the largest variant the card
+  can give. An explicitly requested context can only use variants at that context."""
   if not discrete_gpu(gpu) or variant["peak_gpu_gib"] <= 0:
     return variant
   room = free_memory(gpu)[1] + local_held_vram_gib(gpu)
   if variant["peak_gpu_gib"] <= room:
     return variant
+  ctx = variant.get("ctx")
   for other in ordered_variants(recipe, gpu):
-    if (other is not variant and other.get("ctx") == variant.get("ctx") and 0 < other["peak_gpu_gib"] <= room
+    other_ctx = other.get("ctx")
+    context_fits = other_ctx == ctx or (allow_shorter and ctx and other_ctx and other_ctx < ctx)
+    if (other is not variant and context_fits and 0 < other["peak_gpu_gib"] <= room
         and fits(other, profile, gpu)[0]):
       return other
   return variant
@@ -4920,10 +4923,11 @@ def cmd_use(argv):
       say(f"{rid} is experimental: kept for trying, and not recommended for any machine")
     elif recipe.get("retired"):
       say(f"{rid} is retired: no longer offered or recommended, and kept so a setup of it keeps working")
-  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu)
+  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu, allow_shorter=args.ctx is None)
   if roomy is not variant:
-    say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of the GPU's memory, more than what else uses the card leaves: "
-        f"setting up the one sized for {roomy['peak_gpu_gib']:g} GiB")
+    context = f" with a {roomy['ctx']:,}-token context" if roomy.get("ctx") != variant.get("ctx") else ""
+    say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of GPU memory. "
+        f"Using the variant sized for {roomy['peak_gpu_gib']:g} GiB{context}.")
     variant = roomy
   measured_load = load_measurement(catalog, catalog.recipes[rid], profile, gpu).get("load_seconds")
   # Before a detached setup leaves this process, so polkit can still ask in the user's session.

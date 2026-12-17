@@ -59,8 +59,8 @@ recipes = ["qwen3.8-flash-next-tensorfold", "inkling-2-mini-tensorfold"]
 # Inkling scored 91.6 with a 2.29 s first clause. Flash Next scored 83.2 at 0.96 s.
 voice_brains = ["inkling-2-mini-tensorfold"]
 
-# At 25.43 GiB visible on N1x, Qwen4 IQ3_XXS left 6.31 GiB outside the model during Voice.
-# Its first-clause median was 0.83 s against Inkling's 4.03 s across 40 matched utterances.
+# At 25.43 GiB visible on N1x, Qwen4 IQ3_XXS left 6.39 GiB outside the model at 128K.
+# At 32K, its Voice first-clause median was 0.83 s against Inkling's 4.03 s across 40 matched utterances.
 [[class]]
 gpu = "nvidia-gb10"
 ram_class = 32
@@ -118,8 +118,8 @@ sv = ["kb-whisper-small-sv-cuda-voice"]
 zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
-# A 64 GB XPS 16 capped to 41.42–41.48 GiB ran Qwen4 IQ3_S at 64K and Inkling 2 Mini Q4_K_XL at 131K.
-# Qwen4 started replies faster, with a 0.74 s first-clause median across 40 Voice replays.
+# A 64 GB XPS 16 capped to 41.42–41.48 GiB ran both Qwen4 IQ3_S and Inkling 2 Mini Q4_K_XL at 128K.
+# With Qwen4 at 64K, 40 Voice replays reached a median first clause in 0.74 s.
 [[class]]
 gpu = "nvidia-gb10"
 ram_class = 48

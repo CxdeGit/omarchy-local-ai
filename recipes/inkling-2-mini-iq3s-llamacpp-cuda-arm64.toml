@@ -22,6 +22,8 @@ license = "apache-2.0"
 files = ["Inkling-2-Mini-DFlash2-Q4_K_M.gguf"]
 draft = "Inkling-2-Mini-DFlash2-Q4_K_M.gguf"
 
+# On the 32 GB N1x cap, stock 128K wrote swap. No-swap 128K, 112K and 96K trials missed quality gates.
+# The 80K trial passed retrieval but scored 157/164 on HumanEval against 158/164 at 64K.
 [[variant]]
 ctx = 65536
 peak_ram_gib = 17.4
