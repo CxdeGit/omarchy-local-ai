@@ -79,6 +79,7 @@ runtime input of the same name. Variants require positive memory peaks, and a po
 except in image recipes, where `ctx` may be left out.
 A variant may add `args` after the recipe's server arguments, for settings sized to its memory such as streams
 and caches; they follow the same rules and may not repeat a flag the server arguments already set.
+On a single-node runtime, a variant can set `memory_limit_gib` to a positive integer to cap the model container's host memory and disable its swap. The cap includes reclaimable file pages. `peak_ram_gib` remains the admission estimate.
 
 Runtime inputs specify one mapping per supported standard input (`model`, `draft`, `text_encoder`, `vae`, `ctx`, `alias`, `key`, `temperature`, `top_p`, `top_k`). They take an argument or environment variable, with `file_arg` also available for the key on a single-node runtime. The model can be `{ positional = true }`, placed right after
 the command for servers that take it bare (`serve <dir>`). Run options support a `devices` list (`render`, `kfd`,

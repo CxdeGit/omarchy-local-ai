@@ -21,6 +21,7 @@ model = "Qwen4-35B-A3B-NVFP4.basalt"
 ctx = 131072
 peak_ram_gib = 22
 peak_gpu_gib = 12.75
+memory_limit_gib = 21
 
 [sampling]
 temperature = 1.0

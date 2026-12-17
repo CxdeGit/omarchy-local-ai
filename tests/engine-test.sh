@@ -116,6 +116,10 @@ gpu = {"vendor": "amd", "family": "amd-strix-halo", "memory_gib": 48, "render_no
 profile = {"platform": "x86", "ram_class": 64, "ram_gib": 64, "gpus": [gpu]}
 entry = {"gpu": gpu["family"], "ram_class": 64, "recipes": ["model"]}
 check("valid recipe and runtime fixtures are accepted", not a.validate_runtime("server", runtime) and not a.validate_recipe("model", recipe, {"server": runtime}))
+check("variant memory limits accept positive integer GiB and reject strings",
+      not a.validate_recipe("model", dict(recipe, variant=[dict(variant, memory_limit_gib=12)]), {"server": runtime})
+      and any("memory_limit_gib" in error for error in
+              a.validate_recipe("model", dict(recipe, variant=[dict(variant, memory_limit_gib="12g")]), {"server": runtime})))
 
 for rid in ("..", "a..b", "-a", "a-", ".a", "a."):
   check(f"recipe and runtime reject unsafe id {rid}", bool(a.validate_runtime(rid, runtime)) and bool(a.validate_recipe(rid, recipe, {"server": runtime})))
@@ -664,6 +668,9 @@ check("16 GB Blackwell cards share text recommendations without inheriting anoth
       and a.match_class(blackwell_best, {}, blackwell_cards[3]) is None
       and a.match_class(blackwell_best, {}, blackwell_cards[0], "images") is None
       and a.match_class(blackwell_best, {}, blackwell_cards[1], "images") == rtx5060_media)
+rtx5060_text = dict(rtx5060_media, recipes=["family-text"])
+check("the card's own list wins a same-size tie with the shared Blackwell list",
+      a.match_class({"class": [blackwell_text, rtx5060_text]}, {}, blackwell_cards[1]) == rtx5060_text)
 blackwell_catalog = a.load_catalog()
 for ram, visible, brain in (
     (32, 30.45, "qwen4-35b-a3b-basalt-rtx5080"),
@@ -673,9 +680,9 @@ for ram, visible, brain in (
   blackwell_profile = {"platform": "x86", "ram_class": ram, "ram_gib": visible, "gpus": [blackwell]}
   for field in ("recipes", "voice_brains"):
     with patch.object(a.platform, "machine", return_value="x86_64"):
-      pick, variant, _, _ = a.resolve_best(blackwell_catalog, blackwell_profile, blackwell, field=field)
+      pick, selected_variant, _, _ = a.resolve_best(blackwell_catalog, blackwell_profile, blackwell, field=field)
     check(f"5070 Ti with {ram} GB RAM selects {brain} at 128K for {field}",
-          pick == brain and variant["ctx"] == 131072, str((pick, variant)))
+          pick == brain and selected_variant["ctx"] == 131072, str((pick, selected_variant)))
 with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", return_value=[]), \
      patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "nvidia_gpus", side_effect=AssertionError("unified platform should not probe discrete nvidia")), \
      patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}):
@@ -1256,6 +1263,9 @@ rt["inputs"]["alias"] = {"env": "MODEL_ALIAS"}
 rt["health"]["probe"] = ["probe", hostile]
 roles = {"model": hostile}
 text = a.render_container("model", changed, rt, variant, roles, gpu, "a" * 16)
+limited = a.render_container("model", changed, rt, dict(variant, memory_limit_gib=12), roles, gpu, "a" * 16)
+check("a model cgroup limit caps RAM and disables swap only for the capped variant",
+      "PodmanArgs=--memory=12g --memory-swap=12g\n" in limited and "PodmanArgs=--memory" not in text)
 check("unit stops with graphical-session without blocking compositor teardown", "PartOf=graphical-session.target\n" in text and "After=graphical-session.target\n" not in text)
 check("server args escape systemd substitutions, quotes and backslashes", '"50%% $$HOME \\"quoted space\\" \\\\tail"' in text)
 check("probe escapes substitutions while retaining JSON argv", "HealthCmd=" + json.dumps(["probe", hostile]).replace("%", "%%").replace("$", "$$") in text)

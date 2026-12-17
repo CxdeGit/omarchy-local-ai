@@ -29,6 +29,7 @@ files = ["mmproj-Qwen4-35B-A3B-Q8_0.gguf"]
 ctx = 131072
 peak_ram_gib = 7
 peak_gpu_gib = 12
+memory_limit_gib = 12
 
 [sampling]
 temperature = 1.0

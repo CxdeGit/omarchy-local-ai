@@ -1399,6 +1399,12 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
       continue
     if not isinstance(variant.get("peak_ram_gib"), (int, float)) or isinstance(variant.get("peak_ram_gib"), bool) or variant["peak_ram_gib"] <= 0:
       errors.append(f"{at}.peak_ram_gib: must be a positive number")
+    if "memory_limit_gib" in variant:
+      limit = variant["memory_limit_gib"]
+      if type(limit) is not int or limit <= 0:
+        errors.append(f"{at}.memory_limit_gib: must be a positive integer")
+      elif runtime.get("pair"):
+        errors.append(f"{at}.memory_limit_gib: only supported by single-node runtimes")
     if "n1x_desktop_reserve_gib" in variant:
       reserve = variant["n1x_desktop_reserve_gib"]
       if type(reserve) not in (int, float) or not 0 < reserve <= RESERVE_GIB:
@@ -2897,6 +2903,9 @@ def render_container(rid, recipe, runtime, variant, roles, gpu, fileset):
     lines.append("Ulimit=memlock=-1:-1")
   if run.get("shm_size_gib"):
     lines.append(f"ShmSize={int(run['shm_size_gib'] * 1024)}m")
+  if variant.get("memory_limit_gib"):
+    limit = int(variant["memory_limit_gib"])
+    lines.append(f"PodmanArgs=--memory={limit}g --memory-swap={limit}g")
   # A paired unit mounts its own.
   if run.get("tmpfs") == "/tmp" and not pair:
     lines.append("Tmpfs=/tmp")
