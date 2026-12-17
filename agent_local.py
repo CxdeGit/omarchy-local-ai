@@ -202,10 +202,6 @@ NVIDIA_UNIFIED_FAMILIES = {"aarch64-gb10": "nvidia-gb10", "aarch64-n1x": "nvidia
 # Families that share recipes, qualification and recommendations: only memory sets them apart.
 GPU_CLASSES = {"nvidia-n1x": "nvidia-gb10"}
 BLACKWELL_16GB_CLASS = "nvidia-blackwell-16gb"
-# The catalog uses physical measurements from these GPU families to qualify the shared list.
-BLACKWELL_16GB_FAMILIES = (
-  "nvidia-rtx5060-ti", "nvidia-rtx5070-ti", "nvidia-rtx5080", "nvidia-rtx5080-laptop",
-)
 
 
 def gpu_class(family):
@@ -1584,7 +1580,7 @@ def validate_best(best, recipes, root=None, runtimes=None):
     family = gpu_class(entry["gpu"])
     if family == BLACKWELL_16GB_CLASS and mem_class != ("vram_class", 16):
       errors.append(f"{where}: {family} needs vram_class = 16")
-    measured_families = BLACKWELL_16GB_FAMILIES if family == BLACKWELL_16GB_CLASS else (family,)
+    measured_family = "nvidia-rtx5080" if family == BLACKWELL_16GB_CLASS else family
     selectors = (family, mem_class)
     if selectors in seen:
       errors.append(f"{where}: same selectors as class[{seen[selectors]}]")
@@ -1634,7 +1630,7 @@ def validate_best(best, recipes, root=None, runtimes=None):
       qualified = [
         hw
         for hw in (recipe.get("hardware") if isinstance(recipe.get("hardware"), list) else []) if isinstance(hw, dict)
-        and gpu_class(hw.get("gpu")) in measured_families
+        and gpu_class(hw.get("gpu")) == measured_family
       ]
       if not qualified:
         errors.append(f"{where}: recipe '{name}' has no measured [[hardware]] entry for this GPU")

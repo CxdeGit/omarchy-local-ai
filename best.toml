@@ -296,7 +296,7 @@ zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
 # Qwen4 Basalt leads on systems with 30 GiB of visible RAM. The llama.cpp fallback needs 15 GiB.
-# Both run at 128K. The llama.cpp build scored 88.39 over three English Voice repetitions at 64K.
+# Both run at 128K.
 [[class]]
 gpu = "nvidia-blackwell-16gb"
 vram_class = 16
