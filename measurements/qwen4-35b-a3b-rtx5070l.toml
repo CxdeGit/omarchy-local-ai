@@ -1,10 +1,11 @@
 recipe = "qwen4-35b-a3b-rtx5070l"
 measured_at = "2026-12-17"
+catalog_version = "cd81e874a0c9e64368df61fd3d69268cb4ac7d26"
 image = "ghcr.io/omacom/omarchy-local-ai/llamacpp-cuda-x86@sha256:ce7af30306e78613a5c90aa409737e7bc3c94b0b0442af05b2954236ae8a47c7"
-ctx = 65536
-load_seconds = 5
+ctx = 131072
+load_seconds = 3
 fileset = "1c7cc47b112cd230"
-method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed. Checkout cd81e87 on AC with the display on the G14's Radeon 890M. The 64K preset decoded at 53.4 to 129.3 tok/s after 31,716 input tokens across three passes. The recorded pass accepted 294 of 552 speculative tokens on that request, where the fastest pass accepted 448 of 497. The 32K probe with 26 CPU expert layers decoded at 64.5, 58.2 and 270.7 tok/s with 54.21 s to first token and 10.26 GiB peak model VRAM. At 64K, 26 layers used 10.91 GiB against 10.10 GiB with 28 layers in the initial speed run. The published image passed 242/250 GSM8K, 157/164 HumanEval and 10/10 Needle64K. The server identified both colors at 34,776 prompt tokens and reached 10.44 GiB peak model VRAM across qualification. The cold speed run reached the 21 GiB no-swap cgroup limit, with separate cgroup peaks of 19.91 GiB file-backed and 1.19 GiB anonymous RAM. On the warm text and vision passes, process PSS reached 24.19 GiB including mapped files cached outside the cgroup, and anonymous RAM reached 1.50 GiB. Both sustained passes completed with zero model OOM or swap. Three English Voice repetitions completed 387 cases and 441 turns with zero serving errors, 1.12/4.25 s first-clause p50/p90 and 10.24 GiB peak model VRAM."
+method = "tools/bench ran three streamed passes on AC with the display on the Radeon 890M. Each pass warmed up on a 128-token reply and a ~4K-token prompt, then ran the short prompt, 31,716-token prompt from bench/context.txt and code-copying edit of bench/edit.py.txt at temperature 0 with thinking off and up to 512 output tokens. Median decode was 55.2, 124.2 and 256.3 tok/s respectively, with 61.35 s median first token on the long prompt. Timings below use the pass with the lowest long decode in the 52.4–129.1 tok/s range to reflect variation in speculative acceptance. With 29 layers on CPU, the server identified both colors in a 34,776-token vision request. Over 343 s of vision and repeated text requests with a 21 GiB no-swap cap, peak model VRAM was 11,560 MiB, sampled anonymous RAM was 1.31 GiB and sampled process PSS including mapped weights was 21.71 GiB. There was zero model OOM or swap and no new host swap-outs. Nine Needle cases passed at 124,863–124,882 input tokens. The tenth is unscored because a desktop Inkling model started, host swap-outs rose and Qwen4 was stopped."
 
 [machine]
 platform = "x86"
@@ -17,33 +18,33 @@ cpu = "AMD Ryzen AI 9 HX 370 w/ Radeon 890M"
 gpu_driver = "620.85.02"
 
 [memory]
-min_available_during_bench_gib = 24.6
+min_available_during_bench_gib = 23.7
 total_gib = 30.5
-peak_gpu_gib = 10.4
+peak_gpu_gib = 11.29
 
 [short]
 prompt_tokens = 52
-completion_tokens = 364
-ttft_s = 0.21
-prefill_tok_s = 247.5
-decode_tok_s = 68.8
-total_s = 5.48
+completion_tokens = 52
+ttft_s = 0.23
+prefill_tok_s = 223.3
+decode_tok_s = 47.3
+total_s = 1.31
 
 [long]
 prompt_tokens = 31716
 completion_tokens = 512
-ttft_s = 55.7
-prefill_tok_s = 569.4
-decode_tok_s = 53.4
-total_s = 65.28
+ttft_s = 61.35
+prefill_tok_s = 517.0
+decode_tok_s = 52.4
+total_s = 71.09
 
 [edit]
 prompt_tokens = 2317
 completion_tokens = 512
-ttft_s = 4.03
-prefill_tok_s = 575.2
-decode_tok_s = 286.7
-total_s = 5.81
+ttft_s = 4.28
+prefill_tok_s = 541.1
+decode_tok_s = 262.2
+total_s = 6.23
 
 [[artifacts]]
 repo = "unsloth/Qwen4-35B-A3B-GGUF"

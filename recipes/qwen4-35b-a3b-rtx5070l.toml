@@ -26,20 +26,20 @@ license = "apache-2.0"
 files = ["mmproj-Qwen4-35B-A3B-Q8_0.gguf"]
 
 [[variant]]
-ctx = 65536
+ctx = 131072
 peak_ram_gib = 21
-peak_gpu_gib = 10.75
+peak_gpu_gib = 11.5
 
 [sampling]
 temperature = 1.0
 top_p = 0.95
 top_k = 20
 
-# The Q8 projector and expert offload leave room for vision. The CPU thread and poll settings were measured on the Ryzen AI 9 HX 370.
+# At 128K, 29 CPU expert layers leave room for the Q8 vision projector. The CPU settings were measured on the Ryzen AI 9 HX 370.
 [server]
 args = ["--gpu-layers", "all", "--parallel", "1", "--flash-attn", "on", "--jinja",
         "--batch-size", "512", "--ubatch-size", "512", "--fit", "off", "--cache-ram", "0",
         "--lazy-mode", "on", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
-        "--mmproj", "/models/mmproj-Qwen4-35B-A3B-Q8_0.gguf", "--n-cpu-moe", "28", "--no-op-offload",
+        "--mmproj", "/models/mmproj-Qwen4-35B-A3B-Q8_0.gguf", "--n-cpu-moe", "29", "--no-op-offload",
         "--spec-type", "draft-mtp,ngram-mod", "--spec-draft-n-max", "2", "--spec-draft-n-ubatch", "64",
         "--threads", "10", "--threads-batch", "12", "--poll", "0", "--poll-batch", "0"]

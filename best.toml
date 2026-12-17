@@ -238,8 +238,7 @@ images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
 videos = ["minimax-h3-sdcpp-cuda-x86"]
 music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 
-# Qwen4 IQ4_XS reaches 64K on the 12 GB RTX 5070 Ti Laptop with 32 GB RAM by putting 28 expert layers in system RAM.
-# On the Ryzen AI 9 HX 370 G14, English Voice scored 87.52 with a median first clause of 1.12 s.
+# Qwen4 IQ4_XS reaches 128K on the 12 GB RTX 5070 Ti Laptop with 32 GB RAM by putting 29 expert layers in system RAM.
 [[class]]
 gpu = "nvidia-rtx5070-ti-laptop"
 vram_class = 12
