@@ -2991,10 +2991,19 @@ with patch.object(a.platform, "machine", return_value="x86_64"):
   check("32 GB Arc B390 recommends both tested Voice brains in first-clause order",
         arc_voice_pick == arc_voice_ids[0] and arc_voice_variant["ctx"] == 65536
         and a.voice_brain_recommendations(offload_catalog, arc_voice_profile) == arc_voice_ids)
-  larger_arc_profile = dict(arc_voice_profile, ram_gib=128, ram_class=128)
-  check("128 GB Arc B390 takes the 131K Inkling text profile",
-        a.match_class(offload_catalog.best, larger_arc_profile, arc_voice_gpu)["recipes"] == ["inkling-2-mini-llamacpp"]
+  arc_picker = {row["id"] for row in a.recipe_listing(offload_catalog, arc_voice_profile) if row["available"]}
+  check("32 GB Arc B390 keeps standard Inkling in the picker with a bounded Voice fallback",
+        "inkling-2-mini-llamacpp" in arc_picker and arc_voice_ids[1] not in arc_picker)
+  larger_arc_gpu = dict(arc_voice_gpu, memory_gib=96, max_memory_gib=96)
+  larger_arc_profile = dict(arc_voice_profile, ram_gib=128, ram_class=128, gpus=[larger_arc_gpu])
+  check("128 GB Arc B390 keeps the existing Inkling text recommendation",
+        a.match_class(offload_catalog.best, larger_arc_profile, larger_arc_gpu)["recipes"] == ["inkling-2-mini-llamacpp"]
         and a.voice_brain_recommendations(offload_catalog, larger_arc_profile) == [])
+  arc_listing = {row["id"]: row for row in a.recipe_listing(offload_catalog, larger_arc_profile) if row["available"]}
+  long_arc_qwen = "qwen4-35b-a3b-llamacpp"
+  check("128 GB Arc B390 lists both Qwen4 builds",
+        arc_listing.get(arc_voice_ids[0], {}).get("context") == 65536
+        and arc_listing.get(long_arc_qwen, {}).get("context") == 262144)
 
 # An experimental recipe is kept for trying by name: listed once set up or when asked for, never recommended.
 trial = dict(copy.deepcopy(recipe), experimental=True)

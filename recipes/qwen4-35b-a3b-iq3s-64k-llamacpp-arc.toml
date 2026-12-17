@@ -1,4 +1,4 @@
-name = "Qwen4 35B-A3B"
+name = "Qwen4 35B-A3B (64K)"
 runtime = "llamacpp-compact-vulkan-arc"
 vendor = "qwen"
 architecture = "moe"
