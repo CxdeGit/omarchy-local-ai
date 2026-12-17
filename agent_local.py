@@ -1401,8 +1401,8 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
       errors.append(f"{at}.peak_ram_gib: must be a positive number")
     if "memory_limit_gib" in variant:
       limit = variant["memory_limit_gib"]
-      if type(limit) is not int or limit <= 0:
-        errors.append(f"{at}.memory_limit_gib: must be a positive integer")
+      if type(limit) is not int or not 0 < limit < 2**33:
+        errors.append(f"{at}.memory_limit_gib: must be a positive integer GiB value that fits a signed byte count")
       elif runtime.get("pair"):
         errors.append(f"{at}.memory_limit_gib: only supported by single-node runtimes")
     if "n1x_desktop_reserve_gib" in variant:

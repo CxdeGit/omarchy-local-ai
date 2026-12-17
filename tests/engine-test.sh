@@ -116,10 +116,13 @@ gpu = {"vendor": "amd", "family": "amd-strix-halo", "memory_gib": 48, "render_no
 profile = {"platform": "x86", "ram_class": 64, "ram_gib": 64, "gpus": [gpu]}
 entry = {"gpu": gpu["family"], "ram_class": 64, "recipes": ["model"]}
 check("valid recipe and runtime fixtures are accepted", not a.validate_runtime("server", runtime) and not a.validate_recipe("model", recipe, {"server": runtime}))
-check("variant memory limits accept positive integer GiB and reject strings",
-      not a.validate_recipe("model", dict(recipe, variant=[dict(variant, memory_limit_gib=12)]), {"server": runtime})
-      and any("memory_limit_gib" in error for error in
-              a.validate_recipe("model", dict(recipe, variant=[dict(variant, memory_limit_gib="12g")]), {"server": runtime})))
+check("variant memory limits accept integer GiB",
+      not a.validate_recipe("model", dict(recipe, variant=[dict(variant, memory_limit_gib=12)]), {"server": runtime}))
+for bad_limit in ("12g", 2**33):
+  bad_variant = dict(variant, memory_limit_gib=bad_limit)
+  check(f"variant memory limit rejects {bad_limit}",
+        any("memory_limit_gib" in error for error in
+            a.validate_recipe("model", dict(recipe, variant=[bad_variant]), {"server": runtime})))
 
 for rid in ("..", "a..b", "-a", "a-", ".a", "a."):
   check(f"recipe and runtime reject unsafe id {rid}", bool(a.validate_runtime(rid, runtime)) and bool(a.validate_recipe(rid, recipe, {"server": runtime})))
@@ -1303,7 +1306,7 @@ generator = next((p for p in ("/usr/lib/systemd/user-generators/podman-user-gene
 if generator:
   quadlets = Path(a.quadlet_dir())
   quadlets.mkdir(parents=True)
-  (quadlets / "omarchy-agent-local.container").write_text(text)
+  (quadlets / "omarchy-agent-local.container").write_text(limited)
   (quadlets / "omarchy-agent-local.network").write_text(a.render_network())
   env = dict(os.environ, QUADLET_UNIT_DIRS=str(quadlets))
   result = subprocess.run([generator, "--user", "--dryrun"], env=env, capture_output=True, text=True)
@@ -1316,6 +1319,7 @@ if generator:
     return f"{flag}={value}" in argv or any(argv[i:i+2] == [flag, value] for i in range(len(argv)))
   check("Quadlet keeps internal network and container restrictions", option("--network", "omarchy-agent-local") and "--read-only" in argv and option("--cap-drop", "all") and option("--security-opt", "no-new-privileges"), exec_line)
   check("Quadlet publishes only the loopback endpoint", option("--publish", f"127.0.0.1:{a.port_for('model')}:8080"), exec_line)
+  check("Quadlet passes the model RAM cap and zero swap allowance", option("--memory", "12g") and option("--memory-swap", "12g"), exec_line)
   check("hostile server argument survives Quadlet as one argument", hostile in argv, repr(argv))
 else:
   skip("Quadlet parser unavailable: Podman generator is not installed")
