@@ -256,9 +256,8 @@ music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 [[class]]
 gpu = "nvidia-rtx4090"
 vram_class = 24
-# Inkling finished Config in 24.5 s median and Computer Use in 9.83 s on the display-driving 4090.
-# Capped Qwen4 averaged 2.05 quality points higher across the three games both models delivered.
-# Capped Qwen4 delivered Towers, where Inkling reached its response limit without making a game.
+# Inkling finished Apps in 247–602 s. Capped Qwen4 reached 30 minutes on all four.
+# Capped Qwen4 led Games (73.33 vs 60.17) and Plugins (79.88 vs 15.38).
 recipes = ["inkling-2-mini-llamacpp-cuda-offload"]
 # In three Voice repetitions on the same 4090, Inkling scored 89.64 and capped Qwen4 scored 86.59.
 # Inkling's paired lead was 0.88 to 5.47 points at 90% confidence. Both fit beside the desktop.
