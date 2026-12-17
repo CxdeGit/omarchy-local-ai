@@ -672,7 +672,8 @@ for ram, visible, brain in (
   blackwell = blackwell_cards[0]
   blackwell_profile = {"platform": "x86", "ram_class": ram, "ram_gib": visible, "gpus": [blackwell]}
   for field in ("recipes", "voice_brains"):
-    pick, variant, _, _ = a.resolve_best(blackwell_catalog, blackwell_profile, blackwell, field=field)
+    with patch.object(a.platform, "machine", return_value="x86_64"):
+      pick, variant, _, _ = a.resolve_best(blackwell_catalog, blackwell_profile, blackwell, field=field)
     check(f"5070 Ti with {ram} GB RAM selects {brain} at 128K for {field}",
           pick == brain and variant["ctx"] == 131072, str((pick, variant)))
 with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", return_value=[]), \
