@@ -30,11 +30,6 @@ ctx = 65536
 peak_ram_gib = 22
 peak_gpu_gib = 11
 
-[[variant]]
-ctx = 32768
-peak_ram_gib = 22
-peak_gpu_gib = 10.5
-
 [sampling]
 temperature = 1.0
 top_p = 0.95

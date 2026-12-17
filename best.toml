@@ -295,8 +295,7 @@ sv = ["kb-whisper-small-sv-cuda-voice", "whisper-turbo-sv-cuda-voice"]
 zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
-# Qwen4 IQ4_XS with 28 CPU expert layers peaked at 10.22 GiB VRAM in the 64K throughput benchmark.
-# English Voice scored 88.39 over three repetitions with a 0.85 s median first clause.
+# Qwen4 IQ4_XS scored 88.39 over three English Voice repetitions with a 0.85 s median first clause.
 [[class]]
 gpu = "nvidia-rtx5080"
 vram_class = 16
