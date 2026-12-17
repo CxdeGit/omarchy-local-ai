@@ -295,6 +295,14 @@ sv = ["kb-whisper-small-sv-cuda-voice", "whisper-turbo-sv-cuda-voice"]
 zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
+# Qwen4 IQ4_XS with 28 CPU expert layers peaked at 10.22 GiB VRAM at 64K beside the RTX 5080 desktop.
+# English Voice scored 88.39 over three repetitions with a 0.85 s median first clause.
+[[class]]
+gpu = "nvidia-rtx5080"
+vram_class = 16
+recipes = ["qwen4-35b-a3b-rtx5080"]
+voice_brains = ["qwen4-35b-a3b-rtx5080"]
+
 # On an RTX 5060 Ti (16 GB VRAM, also driving the desktop), FLUX.2 Klein 4B (10.7 GiB, 4.4 s an image)
 # and ACE-Step 1.5 Turbo (6.6 GiB, a 180 s song in 26 s) via CUDA. Z-Image Turbo peaks at 13.4 GiB, more
 # than such a card has free beside a desktop, so it runs with its weights offloaded to RAM (7.0 GiB, 8.0 s
