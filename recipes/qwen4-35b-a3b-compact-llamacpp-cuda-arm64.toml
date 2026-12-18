@@ -20,6 +20,12 @@ files = [
 ]
 model = "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf"
 
+# On the 48 GB N1x cap, the 128K window left 17.38 GiB outside the model.
+[[variant]]
+ctx = 131072
+peak_ram_gib = 24.5
+peak_gpu_gib = 21.5
+
 [[variant]]
 ctx = 65536
 peak_ram_gib = 23.5
