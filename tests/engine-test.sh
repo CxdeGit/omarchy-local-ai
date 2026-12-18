@@ -296,6 +296,13 @@ with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus",
     check(f"{spark_platform} retains the 64 GB text and video picks at 57.52 GiB visible",
           stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "inkling-2-mini-tensorfold"
           and a.resolve_best(bounded_spark_catalog, stock_spark, field="videos")[0] == "minimax-h3-sdcpp-cuda")
+    voice_pick, voice_variant, _, _ = a.resolve_best(bounded_spark_catalog, stock_spark, field="voice_brains")
+    check(f"{spark_platform} selects the 262K 41 GiB Inkling Voice preset at 57.52 GiB visible",
+          voice_pick == "inkling-2-mini-tensorfold" and voice_variant["ctx"] == 262144
+          and voice_variant["peak_ram_gib"] == 41)
+    check(f"{spark_platform} offers Inkling then Qwen4 for Voice at 64 GB",
+          a.voice_brain_recommendations(bounded_spark_catalog, stock_spark)
+          == ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"])
 spark_qwen = "qwen4-35b-a3b-iq3xxs-llamacpp-cuda-arm64"
 experimental_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
 spark_inkling = "inkling-2-mini-iq3s-llamacpp-cuda-arm64"
@@ -330,8 +337,6 @@ check("the capped N1x falls back to Inkling when 64K is requested",
       inkling_pick == spark_inkling and inkling_variant["ctx"] == 65536
       and inkling_variant["peak_ram_gib"] + a.RESERVE_GIB <= bounded_n1x["ram_gib"]
       and "n1x_desktop_reserve_gib" not in inkling_variant)
-check("the 64 GB Spark class ends Voice-brain inheritance",
-      not a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains"))
 check("the capped N1x lists 32K Qwen4 as the text recommendation",
       default_spark_rows[spark_qwen]["available"] and default_spark_rows[spark_qwen]["best"])
 check("64K experimental Qwen4 fits by recipe ID and the listing offers the 32K build",
@@ -2967,8 +2972,39 @@ for machine, host in (("x86_64", "x86"), ("aarch64", "aarch64")):
   with patch.object(a.platform, "machine", return_value=machine):
     offered = {row["id"] for row in a.recipe_listing(offload_catalog, offload_profile, experimental=True)
                if row["available"] and row["id"] in offload_ids}
+    if machine == "x86_64":
+      text_pick, text_variant, _, _ = a.resolve_best(offload_catalog, offload_profile)
+      check("the RTX 4090 selects the 64K Inkling offload text preset",
+            text_pick == "inkling-2-mini-llamacpp-cuda-offload" and text_variant["ctx"] == 65536)
+      voice_pick, voice_variant, _, _ = a.resolve_best(offload_catalog, offload_profile, field="voice_brains")
+      check("the RTX 4090 selects the 64K Inkling offload Voice preset",
+            voice_pick == "inkling-2-mini-llamacpp-cuda-offload" and voice_variant["ctx"] == 65536
+            and a.voice_brain_recommendations(offload_catalog, offload_profile) == [voice_pick])
   check(f"CUDA expert offload availability follows the host architecture on {machine}",
         offered == (offload_ids if machine == "x86_64" else set()), repr(offered))
+
+arc_voice_gpu = {"vendor": "intel", "family": "intel-arc-b390", "unified": True,
+                 "memory_gib": 22.9, "max_memory_gib": 22.9}
+arc_voice_profile = {"platform": "x86", "ram_gib": 30.9, "ram_class": 32, "gpus": [arc_voice_gpu]}
+arc_voice_ids = ["qwen4-35b-a3b-iq3s-64k-llamacpp-arc", "inkling-2-mini-iq3s-64k-llamacpp-arc"]
+with patch.object(a.platform, "machine", return_value="x86_64"):
+  arc_voice_pick, arc_voice_variant, _, _ = a.resolve_best(offload_catalog, arc_voice_profile, field="voice_brains")
+  check("32 GB Arc B390 recommends both tested Voice brains in first-clause order",
+        arc_voice_pick == arc_voice_ids[0] and arc_voice_variant["ctx"] == 65536
+        and a.voice_brain_recommendations(offload_catalog, arc_voice_profile) == arc_voice_ids)
+  arc_picker = {row["id"] for row in a.recipe_listing(offload_catalog, arc_voice_profile) if row["available"]}
+  check("32 GB Arc B390 keeps standard Inkling in the picker with a bounded Voice fallback",
+        "inkling-2-mini-llamacpp" in arc_picker and arc_voice_ids[1] not in arc_picker)
+  larger_arc_gpu = dict(arc_voice_gpu, memory_gib=96, max_memory_gib=96)
+  larger_arc_profile = dict(arc_voice_profile, ram_gib=128, ram_class=128, gpus=[larger_arc_gpu])
+  check("128 GB Arc B390 keeps the existing Inkling text recommendation",
+        a.match_class(offload_catalog.best, larger_arc_profile, larger_arc_gpu)["recipes"] == ["inkling-2-mini-llamacpp"]
+        and a.voice_brain_recommendations(offload_catalog, larger_arc_profile) == [])
+  arc_listing = {row["id"]: row for row in a.recipe_listing(offload_catalog, larger_arc_profile) if row["available"]}
+  long_arc_qwen = "qwen4-35b-a3b-llamacpp"
+  check("128 GB Arc B390 lists both Qwen4 builds",
+        arc_listing.get(arc_voice_ids[0], {}).get("context") == 65536
+        and arc_listing.get(long_arc_qwen, {}).get("context") == 262144)
 
 # An experimental recipe is kept for trying by name: listed once set up or when asked for, never recommended.
 trial = dict(copy.deepcopy(recipe), experimental=True)

@@ -3,7 +3,6 @@ runtime = "llamacpp-cuda-x86-keyfile"
 vendor = "thinkingmachines"
 architecture = "moe"
 input = ["text", "image"]
-experimental = true
 
 [[hardware]]
 gpu = "nvidia-rtx4090"
