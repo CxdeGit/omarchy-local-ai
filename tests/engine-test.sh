@@ -1919,7 +1919,8 @@ def sync_while_locked():
   raise OSError("read-only")
 with patch.object(a, "status_record", return_value={"models": {}, "share_error": ""}), patch.object(a, "publish_shares"), patch.object(a, "sync_pi_extension", side_effect=sync_while_locked) as sync:
   check("a status write syncs pi's extension under its lock and survives it failing", "models" in a.write_status(a.load_catalog(), profile) and sync.called)
-check("agents default to a 16k reply cap", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072}}) == 16384)
+check("agents default to a 64k reply cap, room for a thinking model at high effort", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072}}) == 65536)
+check("the default reply cap never exceeds the context", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 32768}}) == 32768)
 capped = {**copy.deepcopy(recipe), "server": {"args": ["--max-tokens", "32768", "--vision"]}}
 check("agents get the server's reply cap", a.max_output_tokens({"recipe": capped, "variant": {"ctx": 131072}}) == 32768)
 check("a variant's reply cap counts too", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072, "args": ["--max-tokens=65536"]}}) == 65536)
