@@ -680,6 +680,7 @@ with patch.object(a, "_nvidia_smi", return_value=[
     "1, NVIDIA GeForce RTX 5060 Ti, 16303, 12.0, GPU-5555",
     "2, NVIDIA GeForce RTX 5060 Ti, 8151, 12.0, GPU-6666",
     "3, NVIDIA GeForce RTX 4060 Ti, 16303, 8.9, GPU-7777",
+    "4, NVIDIA GeForce RTX 5080, 16303, 12.0, GPU-8888",
 ]):
   blackwell_cards = a.nvidia_gpus()
 blackwell_text = {"gpu": "nvidia-blackwell-16gb", "vram_class": 16, "recipes": ["text"]}
@@ -696,17 +697,17 @@ rtx5060_text = dict(rtx5060_media, recipes=["family-text"])
 check("the card's own list wins a same-size tie with the shared Blackwell list",
       a.match_class({"class": [blackwell_text, rtx5060_text]}, {}, blackwell_cards[1]) == rtx5060_text)
 blackwell_catalog = a.load_catalog()
-for ram, visible, brain in (
-    (32, 30.45, "qwen4-35b-a3b-basalt-rtx5080"),
-    (16, 15.2, "qwen4-35b-a3b-rtx5080"),
-):
-  blackwell = blackwell_cards[0]
-  blackwell_profile = {"platform": "x86", "ram_class": ram, "ram_gib": visible, "gpus": [blackwell]}
-  for field in ("recipes", "voice_brains"):
-    with patch.object(a.platform, "machine", return_value="x86_64"):
-      pick, selected_variant, _, _ = a.resolve_best(blackwell_catalog, blackwell_profile, blackwell, field=field)
-    check(f"5070 Ti with {ram} GB RAM selects {brain} at 128K for {field}",
-          pick == brain and selected_variant["ctx"] == 131072, str((pick, selected_variant)))
+with patch.object(a.platform, "machine", return_value="x86_64"):
+  for blackwell in (blackwell_cards[0], blackwell_cards[4]):
+    for visible, brain in (
+        (30.45, "qwen4-35b-a3b-basalt-rtx5080"),
+        (15.2, "qwen4-35b-a3b-rtx5080"),
+    ):
+      blackwell_profile = {"platform": "x86", "ram_class": a.ram_class(visible), "ram_gib": visible, "gpus": [blackwell]}
+      for field in ("recipes", "voice_brains"):
+        pick, selected_variant, _, _ = a.resolve_best(blackwell_catalog, blackwell_profile, blackwell, field=field)
+        check(f"{blackwell['family']} with {visible} GiB RAM selects {brain} at 128K for {field}",
+              pick == brain and selected_variant["ctx"] == 131072, str((pick, selected_variant)))
 with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", return_value=[]), \
      patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "nvidia_gpus", side_effect=AssertionError("unified platform should not probe discrete nvidia")), \
      patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}):
