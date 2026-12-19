@@ -30,4 +30,4 @@ top_k = 20
 
 # The 2,304 MiB VRAM reserve suits an idle to light desktop. Heavy GPU use can leave too little room.
 [server]
-args = ["--kv", "int8", "--vision", "dynamic", "--vram-reserve-mib", "2304", "--ram-reserve-mib", "8192"]
+args = ["--kv", "int8", "--vision", "dynamic", "--vram-reserve-mib", "2304", "--ram-reserve-mib", "8192", "--fit-max-tokens"]
