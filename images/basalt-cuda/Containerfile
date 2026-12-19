@@ -1,6 +1,6 @@
 # Basalt, a local inference engine for NVIDIA Blackwell, built for GB10 and N1x (compute 12.1) as
 # runtimes/basalt-cuda.toml runs it, published as ghcr.io/omacom/omarchy-local-ai/basalt-cuda.
-# Built from jesdga95/basalt's v0.9.0 release with no patches, on ARM64. Only the Qwen4, Inkling 2 and Mistral 5 model
+# Built from jesdga95/basalt's main at 5d272a8b, past v0.9.0, with no patches, on ARM64. Only the Qwen4, Inkling 2 and Mistral 5 model
 # families are compiled in. images/basalt-cuda-x86 is the same build for x86_64 discrete cards.
 # The driver's libcuda arrives through CDI; the image carries only the CUDA runtime libraries the engine links,
 # which NVIDIA's CUDA EULA lists as redistributable (Attachment A).
@@ -14,9 +14,9 @@ FROM ${BUILD_BASE} AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake ninja-build git ca-certificates python3 python3-venv \
  && rm -rf /var/lib/apt/lists/*
-# Basalt's version, which names the published image (v0.9.0-<n>), and the commit its tag points at.
-ARG BUILD=v0.9.0
-ARG COMMIT=e013a79b3a598630784c716f058a0db1185e9f2e
+# Basalt's version and commit, which name the published image.
+ARG BUILD=v0.9.0-5d272a8b
+ARG COMMIT=5d272a8b304dc57021ffc8b32cb2aaf9f8b58d6d
 RUN git init /opt/basalt \
  && git -C /opt/basalt remote add origin https://github.com/jesdga95/basalt \
  && git -C /opt/basalt fetch --depth 1 origin "$COMMIT" \
@@ -27,7 +27,7 @@ COPY requirements.lock /requirements.lock
 # installed from requirements.lock by hash, and the engine reads its expert profiles from data/. A binary takes the
 # directory above itself as the install root.
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=121 \
-      -DBASALT_MODELS="qwen4exp;inkling2;mistral5" -DBASALT_PYTHON_ENV=OFF -DBASALT_CUDA_RUNPATH=OFF \
+      -DBASALT_MODELS="qwen4exp;inkling2;mistral5;museglimmer" -DBASALT_PYTHON_ENV=OFF -DBASALT_CUDA_RUNPATH=OFF \
  && cmake --build build -j"$(nproc)" \
  && python3 -m venv .venv \
  && .venv/bin/pip install --no-cache-dir --require-hashes --only-binary :all: -r /requirements.lock \
