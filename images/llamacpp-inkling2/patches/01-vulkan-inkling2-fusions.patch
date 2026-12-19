@@ -1,11 +1,12 @@
 diff --git c/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h i/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
-index 68a365e..492db4e 100644
+index ff9467a..b65a332 100644
 --- c/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
 +++ i/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
-@@ -1256,3 +1256,54 @@ static vk_op_binary_push_constants ggml_vk_rms_norm_push_constants(
+@@ -1385,3 +1385,55 @@ static vk_op_binary_push_constants ggml_vk_rms_norm_push_constants(
+         eps, 0.0f, (int32_t)num_partials,
      };
  }
- 
++
 +struct vk_op_inkling2_situ_push_constants {
 +    uint32_t ne0, ne1, ne2, nrows;
 +    uint32_t g_off, u_off, d_off;
@@ -58,10 +59,10 @@ index 68a365e..492db4e 100644
 +static_assert(sizeof(vk_op_inkling2_loop_ctrl_up_push_constants) <= 128, "loop_ctrl_up push constants > 128");
 +
 diff --git c/ggml/src/ggml-vulkan/ggml-vulkan-types.h i/ggml/src/ggml-vulkan/ggml-vulkan-types.h
-index 4939e09..9adcf76 100644
+index 5823ef1..eb5c19d 100644
 --- c/ggml/src/ggml-vulkan/ggml-vulkan-types.h
 +++ i/ggml/src/ggml-vulkan/ggml-vulkan-types.h
-@@ -1012,6 +1012,12 @@ struct vk_device_struct {
+@@ -1134,6 +1134,12 @@ struct vk_device_struct {
      vk_pipeline pipeline_snake_f32;
      vk_pipeline pipeline_snake_f16;
      vk_pipeline pipeline_snake_bf16;
@@ -72,9 +73,9 @@ index 4939e09..9adcf76 100644
 +    vk_pipeline pipeline_inkling2_loop_ctrl_down_f32;
 +    vk_pipeline pipeline_inkling2_loop_ctrl_up_f32;
      vk_pipeline pipeline_pool1d_f32;
+     vk_pipeline pipeline_pool1d_subgroup_f32;
      vk_pipeline pipeline_pool2d_f32;
-     vk_pipeline pipeline_pool2d_subgroup_f32;
-@@ -1368,13 +1374,33 @@ struct ggml_backend_vk_context {
+@@ -1599,7 +1605,7 @@ struct ggml_backend_vk_context {
      // Bitmask of which fused ops need to write an intermediate value to memory.
      // Bit 'i' means nodes[start_of_fusion + i] writes to memory.
      // If there's no fusion, bit 0 is still set.
@@ -83,9 +84,10 @@ index 4939e09..9adcf76 100644
      topk_moe_mode fused_topk_moe_mode {};
      bool fused_topk_moe_scale {};
      // QSA indexer gather+add+top_k fused into one radix-select
-     bool fused_topk_qsa {};
+@@ -1607,6 +1613,26 @@ struct ggml_backend_vk_context {
      bool fused_hc_post_gate {};
      rms_norm_mode fused_rms_norm_mode {RMS_NORM_COUNT};
+     vk_moe_fusion fused_moe {VK_MOE_NONE};
 +    // Inkling 2 fused chain mode: 0=none, 1=situ, 2=l2_clip, 3=depth_mix, 4=loop_ctrl, 5=short_conv
 +    int fused_inkling2_mode {};
 +    // Cached tensors/params for matched Inkling 2 short_conv
@@ -110,13 +112,13 @@ index 4939e09..9adcf76 100644
      // for GGML_VK_PERF_LOGGER
      std::unique_ptr<vk_perf_logger> perf_logger;
 diff --git c/ggml/src/ggml-vulkan/ggml-vulkan.cpp i/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index fa573e6..edf995b 100644
+index 16413d3..4cea961 100644
 --- c/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ i/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-@@ -4138,6 +4138,13 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
-     ggml_vk_create_pipeline(device, device->pipeline_snake_f16,  "snake_f16",  snake_f16_len,  snake_f16_data,  "main", 4, sizeof(vk_op_snake_push_constants), {256, 1, 1}, {}, 1);
-     ggml_vk_create_pipeline(device, device->pipeline_snake_bf16, "snake_bf16", snake_bf16_len, snake_bf16_data, "main", 4, sizeof(vk_op_snake_push_constants), {256, 1, 1}, {}, 1);
- 
+@@ -4862,6 +4862,13 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+     if (device->subgroup_arithmetic && device->subgroup_require_full_support) {
+         ggml_vk_create_pipeline(device, device->pipeline_pool1d_subgroup_f32, "pool1d_subgroup_f32", pool1d_subgroup_f32_len, pool1d_subgroup_f32_data, "main", 2, sizeof(vk_op_pool1d_push_constants), {1, 1, 1}, {128}, 1, false, true, device->subgroup_size);
+     }
 +    ggml_vk_create_pipeline(device, device->pipeline_inkling2_situ_f32,           "inkling2_situ_f32",           inkling2_situ_f32_len,           inkling2_situ_f32_data,           "main", 3, sizeof(vk_op_inkling2_situ_push_constants),           {256, 1, 1}, {}, 1);
 +    ggml_vk_create_pipeline(device, device->pipeline_inkling2_l2_clip_f32,        "inkling2_l2_clip_f32",        inkling2_l2_clip_f32_len,        inkling2_l2_clip_f32_data,        "main", 4, sizeof(vk_op_inkling2_l2_clip_push_constants),        {1,   1, 1}, {}, 1);
 +    ggml_vk_create_pipeline(device, device->pipeline_inkling2_short_conv_f32,     "inkling2_short_conv_f32",     inkling2_short_conv_f32_len,     inkling2_short_conv_f32_data,     "main", 7, sizeof(vk_op_inkling2_short_conv_push_constants),     {128, 1, 1}, {}, 1);
@@ -124,11 +126,11 @@ index fa573e6..edf995b 100644
 +    ggml_vk_create_pipeline(device, device->pipeline_inkling2_loop_ctrl_down_f32, "inkling2_loop_ctrl_down_f32", inkling2_loop_ctrl_down_f32_len, inkling2_loop_ctrl_down_f32_data, "main", 4, sizeof(vk_op_inkling2_loop_ctrl_down_push_constants), {1,   1, 1}, {}, 1);
 +    ggml_vk_create_pipeline(device, device->pipeline_inkling2_loop_ctrl_up_f32,   "inkling2_loop_ctrl_up_f32",   inkling2_loop_ctrl_up_f32_len,   inkling2_loop_ctrl_up_f32_data,   "main", 6, sizeof(vk_op_inkling2_loop_ctrl_up_push_constants),   {8,   1, 1}, {}, 1);
 +
-     ggml_vk_create_pipeline(device, device->pipeline_pool1d_f32, "pool1d_f32", pool1d_f32_len, pool1d_f32_data, "main", 2, sizeof(vk_op_pool1d_push_constants), {512, 1, 1}, {}, 1);
      ggml_vk_create_pipeline(device, device->pipeline_pool2d_f32, "pool2d_f32", pool2d_f32_len, pool2d_f32_data, "main", 2, sizeof(vk_op_pool2d_push_constants), {1, 1, 1}, {512}, 1);
      if (device->subgroup_arithmetic && device->subgroup_require_full_support) {
-@@ -13153,6 +13160,265 @@ void ggml_vk_snake_dispatch_fused(ggml_backend_vk_context * ctx, vk_context& sub
-     ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { x_buf, a_buf, inv_b_buf, dst_buf }, pc, elements);
+         ggml_vk_create_pipeline(device, device->pipeline_pool2d_subgroup_f32, "pool2d_subgroup_f32", pool2d_subgroup_f32_len, pool2d_subgroup_f32_data, "main", 2, sizeof(vk_op_pool2d_push_constants), {1, 1, 1}, {128}, 1, false, true, device->subgroup_size);
+@@ -15629,6 +15636,265 @@ void ggml_vk_snake_dispatch_fused(ggml_backend_vk_context * ctx, vk_context& sub
+     ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { x_buf, a_buf, inv_b_buf, dst_buf }, pc, ggml_vk_nrows_elements(pc.ne));
  }
  
 +static void ggml_vk_inkling2_dispatch_fused(ggml_backend_vk_context * ctx, vk_context& subctx, ggml_cgraph * cgraph, int node_idx) {
@@ -393,25 +395,25 @@ index fa573e6..edf995b 100644
  void ggml_vk_pool_1d(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * src0, ggml_tensor * dst) {
      uint32_t op = static_cast<uint32_t>(dst->op_params[0]);
      const int32_t k0 = dst->op_params[1];
-@@ -13538,7 +13804,7 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+@@ -16045,7 +16311,7 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
          for (int32_t i = 0; i < ctx->num_additional_fused_ops + 1 && !need_sync; ++i) {
              const ggml_tensor *cur_node = cgraph->nodes[node_idx + i];
              // If the node actually writes to memory, then check if it needs to sync
 -            if (ctx->fused_ops_write_mask & (1 << i)) {
 +            if (ctx->fused_ops_write_mask & (1ULL << i)) {
-                 if (overlaps_unsynced(cur_node, ctx->unsynced_nodes_read) || overlaps_unsynced(cur_node, ctx->unsynced_nodes_written)) {
+                 if (ggml_vk_overlaps_unsynced(cur_node, ctx->unsynced_nodes_read) || ggml_vk_overlaps_unsynced(cur_node, ctx->unsynced_nodes_written)) {
                      need_sync = true;
                      break;
-@@ -13573,7 +13839,7 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+@@ -16085,7 +16351,7 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
          for (int32_t i = 0; i < ctx->num_additional_fused_ops + 1; ++i) {
              const ggml_tensor *cur_node = cgraph->nodes[node_idx + i];
              // Multiple outputs could be written, e.g. in topk_moe. Add them all to the list.
 -            if (ctx->fused_ops_write_mask & (1 << i)) {
 +            if (ctx->fused_ops_write_mask & (1ULL << i)) {
                  ctx->unsynced_nodes_written.push_back(cur_node);
-             }
-             for (uint32_t j = 0; j < GGML_MAX_SRC; ++j) {
-@@ -13602,7 +13868,9 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+                 if (expensive) {
+                     ctx->unsynced_nodes_written_expensive.push_back(cur_node);
+@@ -16120,7 +16386,9 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
      // closed explicitly below, and by the destructor on the early returns
      ggml_vk_debug_label dbg(compute_ctx, cgraph, node_idx, ctx->num_additional_fused_ops);
  
@@ -422,7 +424,7 @@ index fa573e6..edf995b 100644
      case GGML_OP_REPEAT:
          ggml_vk_repeat(ctx, compute_ctx, src0, node);
  
-@@ -15458,6 +15726,519 @@ bool ggml_vk_tensors_overlap(const ggml_tensor * a, const ggml_tensor * b, bool
+@@ -18100,6 +18368,519 @@ bool ggml_vk_tensors_overlap(const ggml_tensor * a, const ggml_tensor * b, bool
      return false;
  }
  
@@ -942,30 +944,43 @@ index fa573e6..edf995b 100644
  bool ggml_vk_can_fuse_rms_norm_mul_rope(ggml_backend_vk_context * ctx, const struct ggml_cgraph * cgraph,
                                                 int node_idx) {
      const ggml_tensor *rms = cgraph->nodes[node_idx + 0];
-@@ -15716,17 +16497,19 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+@@ -18577,7 +19358,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
          // the fused result in an elementwise-way. This affects whether the memory for
          // the src is allowed to overlap the memory for the destination.
          // The array is sized to handle the largest fusion (asserted later).
--        bool op_srcs_fused_elementwise[13];
-+        bool op_srcs_fused_elementwise[64];
+-        bool op_srcs_fused_elementwise[std::max<size_t>(VK_EPILOGUE_MAX_NODES + 1, VK_MAX_FUSED_NODES)];
++        bool op_srcs_fused_elementwise[std::max<size_t>(64, std::max<size_t>(VK_EPILOGUE_MAX_NODES + 1, VK_MAX_FUSED_NODES))];
  
          ctx->fused_topk_moe_mode = TOPK_MOE_COUNT;
          ctx->fused_topk_moe_scale = false;
-         ctx->fused_topk_qsa = false;
+@@ -18585,18 +19366,22 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
          ctx->fused_hc_post_gate = false;
          ctx->fused_rms_norm_mode = RMS_NORM_COUNT;
+         ctx->fused_moe = VK_MOE_NONE;
 +        ctx->fused_inkling2_mode = 0;
          const char *fusion_string {};
+         ctx->epilogue = nullptr;
          if (!ctx->device->disable_fusion) {
--            uint32_t num_adds = ggml_vk_fuse_multi_add(ctx, cgraph, i);
--            if (num_adds) {
-+            if (ggml_vk_try_fuse_inkling2(ctx, cgraph, i, fusion_string)) {
++            const bool fused_inkling2 = ggml_vk_try_fuse_inkling2(ctx, cgraph, i, fusion_string);
+             vk_moe_fusion moe = VK_MOE_NONE;
+             vk_moe_down_sum moe_ds;
+-            const int moe_n = ggml_vk_moe_pattern(cgraph, i, moe, moe_ds);
++            const int moe_n = fused_inkling2 ? 0 : ggml_vk_moe_pattern(cgraph, i, moe, moe_ds);
+             const bool moe_ok = moe_n > 0 && ggml_vk_moe_tensors_ok(ctx, cgraph, i, moe_n, moe, moe_ds);
+             // Generated epilogues take precedence over the hand-written fusions they overlap with, except the MoE kernels.
+             // An epilogue on the first expert mat-vec would take the chain that the MoE kernel fuses as a whole.
+-            const bool fused_epilogue = !moe_ok && ggml_vk_fuse_epilogue(ctx, cgraph, i);
+-            uint32_t num_adds = fused_epilogue ? 0 : ggml_vk_fuse_multi_add(ctx, cgraph, i);
+-            if (fused_epilogue) {
++            const bool fused_epilogue = !fused_inkling2 && !moe_ok && ggml_vk_fuse_epilogue(ctx, cgraph, i);
++            uint32_t num_adds = fused_inkling2 || fused_epilogue ? 0 : ggml_vk_fuse_multi_add(ctx, cgraph, i);
++            if (fused_inkling2) {
 +                // overlap checks already handled in ggml_vk_try_fuse_inkling2
-+            } else if (uint32_t num_adds = ggml_vk_fuse_multi_add(ctx, cgraph, i); num_adds) {
-                 ctx->num_additional_fused_ops = num_adds - 1;
-                 fusion_string = "MULTI_ADD";
-                 std::fill_n(op_srcs_fused_elementwise, ctx->num_additional_fused_ops + 1, true);
-@@ -15911,18 +16694,18 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
++            } else if (fused_epilogue) {
+                 const vk_epilogue & epilogue = *ctx->epilogue;
+                 fusion_string = (vk_perf_logger_enabled || ctx->device->fusion_stats_enabled.load(std::memory_order_relaxed)) ?
+                                 ggml_vk_codegen_name(cgraph->nodes[i], epilogue) : "EPILOGUE";
+@@ -18795,19 +19580,19 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
              }
          }
          GGML_ASSERT(ctx->num_additional_fused_ops < (int)(sizeof(op_srcs_fused_elementwise) / sizeof(op_srcs_fused_elementwise[0])));
@@ -973,10 +988,11 @@ index fa573e6..edf995b 100644
 +        ctx->fused_ops_write_mask |= 1ULL << ctx->num_additional_fused_ops;
  
          // Check whether fusion would overwrite src operands while they're still in use.
--        // If so, disable fusion.
--        if (ctx->num_additional_fused_ops) {
-+        // If so, disable fusion. (Inkling 2 fusions run their own exact overlap checks.)
-+        if (ctx->num_additional_fused_ops && ctx->fused_inkling2_mode == 0) {
+         // If so, disable fusion.
+-        // A generated epilogue checked its overlaps when it was found.
+-        if (ctx->num_additional_fused_ops && !ctx->epilogue) {
++        // A generated epilogue checked its overlaps when it was found, and the Inkling 2 fusions run their own.
++        if (ctx->num_additional_fused_ops && !ctx->epilogue && ctx->fused_inkling2_mode == 0) {
              // There are up to two output nodes - topk_moe has two.
 -            uint32_t bits = ctx->fused_ops_write_mask & ~(1 << ctx->num_additional_fused_ops);
 +            uint64_t bits = ctx->fused_ops_write_mask & ~(1ULL << ctx->num_additional_fused_ops);
@@ -990,15 +1006,15 @@ index fa573e6..edf995b 100644
                  output_nodes[1] = cgraph->nodes[i + output_idx];
              }
  
-@@ -16019,6 +16802,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
-         i += ctx->num_additional_fused_ops;
-         ctx->num_additional_fused_ops = 0;
+@@ -18913,6 +19698,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         ctx->epilogue = nullptr;
          ctx->fused_ops_write_mask = 0;
+         ctx->fused_moe = VK_MOE_NONE;
 +        ctx->fused_inkling2_mode = 0;
      }
  
      ctx->last_total_flops = total_flops;
-@@ -16075,6 +16859,144 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+@@ -18987,6 +19773,144 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
      UNUSED(backend);
  }
  
@@ -1143,8 +1159,8 @@ index fa573e6..edf995b 100644
  void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph, struct ggml_backend_graph_optimize_params * params)
  {
      VK_LOG_DEBUG("ggml_vk_graph_optimize(" << graph->n_nodes << " nodes)");
-@@ -16119,6 +17041,22 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
-     std::vector<bool> used(graph->n_nodes, false);
+@@ -19033,6 +19957,22 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+     const vk_epilogue_planner epilogue_planner(ctx, graph, is_src_of);
      std::set<ggml_tensor *> used_node_set;
  
 +    // Pre-scan Inkling 2 fusion patterns so we keep them contiguous and never pull interior nodes out.
@@ -1165,8 +1181,8 @@ index fa573e6..edf995b 100644
 +
      int first_unused = 0;
  
-     // scheduled or zero-compute nodes in [lo, hi)
-@@ -16193,6 +17131,45 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+     // The fused MoE chains (see ggml_vk_moe_pattern). They are kept together like the fusion patterns below, and the other
+@@ -19127,6 +20067,45 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
              return keep_pattern(pattern);
          };
  
@@ -1209,20 +1225,20 @@ index fa573e6..edf995b 100644
 +            }
 +        }
 +
-         if (keep_topk_moe_pattern(ggml_vk_topk_moe_norm_pattern(graph, first_unused, TOPK_MOE_EARLY_SOFTMAX_NORM))) {
+         if (keep_topk_moe_pattern(ggml_vk_topk_moe_norm_pattern(graph, first_unused, TOPK_MOE_EARLY_SOFTMAX_NORM, true))) {
              continue;
          }
-@@ -16263,7 +17240,8 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+@@ -19228,7 +20207,8 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
                  }
                  return false;
              };
--            if (match_pattern(ggml_vk_topk_moe_norm_pattern(graph, j, TOPK_MOE_EARLY_SOFTMAX_NORM), j) ||
+-            if (match_pattern(ggml_vk_topk_moe_norm_pattern(graph, j, TOPK_MOE_EARLY_SOFTMAX_NORM, true), j) ||
 +            if (in_inkling2[j] ||
-+                match_pattern(ggml_vk_topk_moe_norm_pattern(graph, j, TOPK_MOE_EARLY_SOFTMAX_NORM), j) ||
-                 match_pattern(ggml_vk_topk_moe_norm_pattern(graph, j, TOPK_MOE_SIGMOID_NORM_BIAS), j) ||
-                 match_pattern(ggml_vk_topk_moe_norm_pattern(graph, j, TOPK_MOE_SQRT_SOFTPLUS_NORM_BIAS), j) ||
++                match_pattern(ggml_vk_topk_moe_norm_pattern(graph, j, TOPK_MOE_EARLY_SOFTMAX_NORM, true), j) ||
+                 match_pattern(ggml_vk_topk_moe_norm_pattern(graph, j, TOPK_MOE_SIGMOID_NORM_BIAS, true), j) ||
+                 match_pattern(ggml_vk_topk_moe_norm_pattern(graph, j, TOPK_MOE_SQRT_SOFTPLUS_NORM_BIAS, true), j) ||
                  match_pattern(topk_moe_early_softmax, j) ||
-@@ -16423,7 +17401,7 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+@@ -19396,7 +20376,7 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
          // Skip this if it would break a fusion optimization (don't split up add->rms_norm or add->add).
          if (graph->nodes[current_set.back()]->op != GGML_OP_ADD) {
              for (int j = first_unused+1; j < std::min(first_unused + NUM_TO_CHECK, graph->n_nodes); ++j) {
@@ -1230,10 +1246,10 @@ index fa573e6..edf995b 100644
 +                if (used[j] || in_inkling2[j]) {
                      continue;
                  }
-                 if (!is_empty(graph->nodes[j])) {
+                 if (!is_empty(graph->nodes[j]) || in_moe_chain[j]) {
 diff --git c/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_depth_mix.comp i/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_depth_mix.comp
 new file mode 100644
-index 0000000..32e3c80
+index 0000000..2a310ab
 --- /dev/null
 +++ i/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_depth_mix.comp
 @@ -0,0 +1,113 @@
@@ -1352,7 +1368,7 @@ index 0000000..32e3c80
 +}
 diff --git c/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_l2_clip.comp i/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_l2_clip.comp
 new file mode 100644
-index 0000000..d99bac1
+index 0000000..0ed9b98
 --- /dev/null
 +++ i/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_l2_clip.comp
 @@ -0,0 +1,69 @@
@@ -1427,7 +1443,7 @@ index 0000000..d99bac1
 +}
 diff --git c/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_loop_ctrl_down.comp i/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_loop_ctrl_down.comp
 new file mode 100644
-index 0000000..0e5af0e
+index 0000000..98612d0
 --- /dev/null
 +++ i/ggml/src/ggml-vulkan/vulkan-shaders/inkling2_loop_ctrl_down.comp
 @@ -0,0 +1,57 @@
@@ -1709,10 +1725,10 @@ index 0000000..cd1f8eb
 +    }
 +}
 diff --git c/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp i/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
-index bac0fcf..201a535 100644
+index 11ea2af..c1c642a 100644
 --- c/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
 +++ i/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
-@@ -1117,6 +1117,13 @@ void process_shaders() {
+@@ -892,6 +892,13 @@ void process_shaders() {
      string_to_spv("snake_f16",  "snake.comp", {{"DATA_A_F16", "1"},  {"A_TYPE", "float16_t"}, {"D_TYPE", "float16_t"}});
      string_to_spv("snake_bf16", "snake.comp", {{"DATA_A_BF16", "1"}, {"DATA_D_BF16", "1"}, {"A_TYPE", "uint16_t"},  {"D_TYPE", "uint16_t"}});
  
@@ -1724,5 +1740,5 @@ index bac0fcf..201a535 100644
 +    string_to_spv("inkling2_loop_ctrl_up_f32",   "inkling2_loop_ctrl_up.comp",   {});
 +
      string_to_spv("pool1d_f32", "pool1d.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"D_TYPE", "float"}}));
+     string_to_spv("pool1d_subgroup_f32", "pool1d.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"D_TYPE", "float"}, {"USE_SUBGROUP", "1"}}));
      string_to_spv("pool2d_f32", "pool2d.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"D_TYPE", "float"}}));
-     string_to_spv("pool2d_subgroup_f32", "pool2d.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"D_TYPE", "float"}, {"USE_SUBGROUP", "1"}}));
