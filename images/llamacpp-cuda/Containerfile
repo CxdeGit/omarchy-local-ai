@@ -15,8 +15,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates curl busybox-static \
  && rm -rf /var/lib/apt/lists/*
 # git describe for COMMIT, which names the published image (<BUILD>-<n>).
-ARG BUILD=b13468-21-gb4db4ebf8
-ARG COMMIT=b4db4ebf88c515e9d525c4065748741e0912e829
+ARG BUILD=b13523
+ARG COMMIT=6e57182938fdf4a0a201d12efadef3534b8bed4d
 RUN git init /src \
  && git -C /src remote add origin https://github.com/ggml-org/llama.cpp \
  && git -C /src fetch --depth 1 origin "$COMMIT" \
