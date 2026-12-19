@@ -1,7 +1,8 @@
 # Basalt, a local inference engine for NVIDIA Blackwell, built for x86_64 discrete cards (compute 12.0) as
 # runtimes/basalt-cuda-x86.toml runs it, published as ghcr.io/omacom/omarchy-local-ai/basalt-cuda-x86.
-# Built from jesdga95/basalt's main at 5d272a8b, past v0.9.0, with no patches, the first with Mistral 5 Nano. Only the Qwen4, Inkling 2
-# and Mistral 5 model families are compiled in.
+# Built from jesdga95/basalt's main at 5d272a8b, past v0.9.0, with no patches: it adds Muse Glimmer 1.5 and reads
+# images that follow each other, which v0.9.0 refuses for Mistral 5 Nano. Only the Qwen4, Inkling 2, Mistral 5 and
+# Muse Glimmer model families are compiled in.
 # The driver's libcuda arrives through CDI; the image carries only the CUDA runtime libraries the engine links,
 # which NVIDIA's CUDA EULA lists as redistributable (Attachment A).
 
