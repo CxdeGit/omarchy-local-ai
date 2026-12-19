@@ -1,5 +1,5 @@
 name = "Mistral 5 Nano (CPU expert offload)"
-runtime = "llamacpp-cuda-x86-glimmer15"
+runtime = "llamacpp-cuda-x86-b13468"
 vendor = "mistral"
 architecture = "moe"
 input = ["text", "image"]

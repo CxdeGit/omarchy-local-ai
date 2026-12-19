@@ -1,5 +1,5 @@
 name = "Mistral 5 Nano (compact)"
-runtime = "llamacpp-cuda-glimmer15"
+runtime = "llamacpp-cuda-b13468"
 vendor = "mistral"
 architecture = "moe"
 input = ["text", "image"]
