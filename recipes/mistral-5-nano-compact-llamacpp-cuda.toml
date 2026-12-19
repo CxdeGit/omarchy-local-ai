@@ -37,5 +37,7 @@ top_p = 1.0
 top_k = 0
 
 [server]
-args = ["--parallel", "1", "--ubatch-size", "1024", "--flash-attn", "on", "--jinja", "--min-p", "0.005",
+# llama.cpp's prompt cache would grow to 8 GiB of RAM, all that a 64 GB machine has left.
+args = ["--parallel", "1", "--ubatch-size", "1024", "--flash-attn", "on", "--jinja", "--cache-ram", "0",
+        "--min-p", "0.005",
         "--mmproj", "/models/mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf", "--mmproj-offload"]

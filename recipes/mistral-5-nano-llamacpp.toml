@@ -20,9 +20,10 @@ files = ["NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf", "mtp-NemoChonk-Nano-95B-A7
 model = "NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf"
 draft = "mtp-NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf"
 
+# 62 GiB at load, and 70 GiB once long prompts fill llama.cpp's prompt cache in RAM.
 [[variant]]
 ctx = 262144
-peak_ram_gib = 70
+peak_ram_gib = 72
 peak_gpu_gib = 64
 
 # Mistral recommends min_p 0.005 and no top_k, which llama.cpp otherwise sets to 40.
