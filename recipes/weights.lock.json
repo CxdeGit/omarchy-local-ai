@@ -3064,6 +3064,13 @@
         "size": 300207584
       }
     ],
+    "gufo-org/Qwen4-35B-A3B-DFlash2-GGUF@66d7eb473e4a26ce6331e7cf78a2551b439e341a": [
+      {
+        "path": "Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf",
+        "sha256": "a03cca1d7211e663fd032689fe8c128c7d7e8cb47f19632747875fa75cee0cac",
+        "size": 240356608
+      }
+    ],
     "incoai/Inkling-2-Mini-DFlash2@4f9088ea66c21f2b99ed657d1941c306b03e84d2": [
       {
         "git_oid": "757cd692eced9a0d8a23f13462fa9e4313f4524a",
