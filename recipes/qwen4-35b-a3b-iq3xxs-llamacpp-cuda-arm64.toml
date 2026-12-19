@@ -25,6 +25,13 @@ revision = "3491e7cd686ae33d406931faf76db98fc6cb9c06"
 license = "apache-2.0"
 files = ["mmproj-Qwen4-35B-A3B-Q8_0.gguf"]
 
+# The 128K window with Q4 KV left 6.39 GiB outside the model on the 32 GB N1x cap.
+[[variant]]
+ctx = 131072
+peak_ram_gib = 19.4
+peak_gpu_gib = 17.25
+n1x_desktop_reserve_gib = 6
+
 [[variant]]
 ctx = 32768
 peak_ram_gib = 19.4

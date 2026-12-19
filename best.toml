@@ -59,8 +59,8 @@ recipes = ["qwen3.8-flash-next-tensorfold", "inkling-2-mini-tensorfold"]
 # Inkling scored 91.6 with a 2.29 s first clause. Flash Next scored 83.2 at 0.96 s.
 voice_brains = ["inkling-2-mini-tensorfold"]
 
-# At 25.43 GiB visible on N1x, Qwen4 IQ3_XXS left 6.31 GiB outside the model during Voice.
-# Its first-clause median was 0.83 s against Inkling's 4.03 s across 40 matched utterances.
+# At 25.43 GiB visible on N1x, Qwen4 IQ3_XXS left 6.39 GiB outside the model at 128K.
+# At 32K, its Voice first-clause median was 0.83 s against Inkling's 4.03 s across 40 matched utterances.
 [[class]]
 gpu = "nvidia-gb10"
 ram_class = 32
@@ -118,8 +118,8 @@ sv = ["kb-whisper-small-sv-cuda-voice"]
 zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
-# A 64 GB XPS 16 capped to 41.42–41.48 GiB ran Qwen4 IQ3_S at 64K and Inkling 2 Mini Q4_K_XL at 131K.
-# Qwen4 started replies faster, with a 0.74 s first-clause median across 40 Voice replays.
+# A 64 GB XPS 16 capped to 41.42–41.48 GiB ran both Qwen4 IQ3_S and Inkling 2 Mini Q4_K_XL at 128K.
+# With Qwen4 at 64K, 40 Voice replays reached a median first clause in 0.74 s.
 [[class]]
 gpu = "nvidia-gb10"
 ram_class = 48
@@ -141,7 +141,9 @@ da = ["edda-supertonic-voice-gb10"]
 gpu = "nvidia-gb10"
 ram_class = 64
 recipes = ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"]
-voice_brains = []
+# On a 64 GB N1x, Inkling scored 92.16 against Qwen4's 89.50, with a paired lead
+# of 1.06 to 4.29 points at 90% confidence. Qwen4 speaks its first clause in 0.75 s.
+voice_brains = ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"]
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 videos = ["minimax-h3-sdcpp-cuda"]
 music = ["ace-step-1.5-turbo-acestep-cuda"]
@@ -160,13 +162,24 @@ recipes = ["deepseek-v4.1-flash-tensorfold-pair", "glm-5.3-flash-tensorfold-pair
 # On an Arc B390 a mixture-of-experts model is the sweet spot (a dense 27B runs at 5 tok/s).
 # Inkling 2 Mini leads on agentic coding and vision
 # and ISTA-DASLab's GSQ-RCO IQ3_S build fits in 32 GB (~18 GiB at load, 131K context), alongside image
-# and music generation via Vulkan. Bigger Arc B390 classes inherit these picks. Qwen3.6 35B-A3B is retired.
+# and music generation via Vulkan. Bigger Arc B390 classes inherit the text, image and music picks.
+# Qwen3.6 35B-A3B is retired.
 [[class]]
 gpu = "intel-arc-b390"
 ram_class = 32
 recipes = ["inkling-2-mini-llamacpp"]
+# Inkling's paired 64K Voice lead was 0.60 points with a 90% interval of -1.16 to 2.45.
+# Qwen4 reached the first clause in 1.99 s against Inkling's 10.84 s.
+voice_brains = ["qwen4-35b-a3b-iq3s-64k-llamacpp-arc", "inkling-2-mini-iq3s-64k-llamacpp-arc"]
 images = ["flux2-klein-4b-sdcpp", "z-image-turbo-sdcpp"]
 music = ["ace-step-1.5-turbo-acestep"]
+
+# The Voice qualification covers classes below 128 GB.
+[[class]]
+gpu = "intel-arc-b390"
+ram_class = 128
+recipes = ["inkling-2-mini-llamacpp"]
+voice_brains = []
 
 # On an Arc 140V (Lunar Lake, Core Ultra 200V, PCI 0x64a0), Inkling 2 Mini's GSQ-RCO IQ3_S build
 # with DFlash2 runs via Vulkan ANV in ~20 GiB at load at 131K context (18.2 tok/s short decode,
@@ -238,11 +251,24 @@ images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
 videos = ["minimax-h3-sdcpp-cuda-x86"]
 music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 
+# Qwen4 IQ4_XS reaches 128K on the 12 GB RTX 5070 Ti Laptop with 32 GB RAM by putting 29 expert layers in system RAM.
+[[class]]
+gpu = "nvidia-rtx5070-ti-laptop"
+vram_class = 12
+recipes = ["qwen4-35b-a3b-rtx5070l"]
+voice_brains = ["qwen4-35b-a3b-rtx5070l"]
+
 # FLUX.2 Klein 4B leads. Z-Image Turbo is selectable by name and comes next if FLUX.2 exceeds total VRAM.
 # MiniMax H3 offers up to 3 s clips beside the RTX 4090 desktop, and ACE-Step makes a 180 s song in 13.8 s at 7.0 GiB.
 [[class]]
 gpu = "nvidia-rtx4090"
 vram_class = 24
+# Inkling finished Apps in 247–602 s. Capped Qwen4 reached 30 minutes on all four.
+# Capped Qwen4 led Games (73.33 vs 60.17) and Plugins (79.88 vs 15.38).
+recipes = ["inkling-2-mini-llamacpp-cuda-offload"]
+# At 64K on the same 4090, Inkling scored 89.64 and capped Qwen4 scored 86.59 over three Voice repetitions.
+# Inkling's paired lead was 0.88 to 5.47 points at 90% confidence. Both fit beside the desktop.
+voice_brains = ["inkling-2-mini-llamacpp-cuda-offload"]
 images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
 videos = ["minimax-h3-sdcpp-cuda-x86-bounded"]
 music = ["ace-step-1.5-turbo-acestep-cuda-x86"]

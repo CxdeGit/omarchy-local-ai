@@ -1828,19 +1828,22 @@ def local_held_vram_gib(gpu):
   return gib(held)
 
 
-def roomy_variant(recipe, variant, profile, gpu):
+def roomy_variant(recipe, variant, profile, gpu, *, allow_shorter=False):
   """The variant to set up on a discrete card that something besides local models shares, such
   as the desktop it drives. Fit goes by the card's size, so the largest variant can fit a card
   and never what the desktop leaves of it: a 15 GiB variant on a 16 GB card whose desktop holds
-  2. Stopping every local model wouldn't make that room, so the next variant at the same context
-  that fits what the card can give is the one to set up, and the first stays where none does."""
+  2. Stopping every local model wouldn't make that room, so use the largest variant the card
+  can give. An explicitly requested context can only use variants at that context."""
   if not discrete_gpu(gpu) or variant["peak_gpu_gib"] <= 0:
     return variant
   room = free_memory(gpu)[1] + local_held_vram_gib(gpu)
   if variant["peak_gpu_gib"] <= room:
     return variant
+  ctx = variant.get("ctx")
   for other in ordered_variants(recipe, gpu):
-    if (other is not variant and other.get("ctx") == variant.get("ctx") and 0 < other["peak_gpu_gib"] <= room
+    other_ctx = other.get("ctx")
+    context_fits = other_ctx == ctx or (allow_shorter and ctx and other_ctx and other_ctx < ctx)
+    if (other is not variant and context_fits and 0 < other["peak_gpu_gib"] <= room
         and fits(other, profile, gpu)[0]):
       return other
   return variant
@@ -4941,10 +4944,11 @@ def cmd_use(argv):
       say(f"{rid} is experimental: kept for trying, and not recommended for any machine")
     elif recipe.get("retired"):
       say(f"{rid} is retired: no longer offered or recommended, and kept so a setup of it keeps working")
-  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu)
+  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu, allow_shorter=args.ctx is None)
   if roomy is not variant:
-    say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of the GPU's memory, more than what else uses the card leaves: "
-        f"setting up the one sized for {roomy['peak_gpu_gib']:g} GiB")
+    context = f" with a {roomy['ctx']:,}-token context" if roomy.get("ctx") != variant.get("ctx") else ""
+    say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of GPU memory. "
+        f"Using the variant sized for {roomy['peak_gpu_gib']:g} GiB{context}.")
     variant = roomy
   measured_load = load_measurement(catalog, catalog.recipes[rid], profile, gpu).get("load_seconds")
   # Before a detached setup leaves this process, so polkit can still ask in the user's session.
@@ -7417,7 +7421,7 @@ def clean_listing(listing, dns):
       **({"max_seconds": int(model["max_seconds"])} if isinstance(model.get("max_seconds"), int) and not isinstance(model.get("max_seconds"), bool) and 0 <= model["max_seconds"] <= 600 else {}),
       "architecture": model.get("architecture") if model.get("architecture") in ARCHITECTURES else "",
       "ctx": int(ctx) if ctx and ctx > 0 else 0,
-      "max_tokens": int(min(tokens, ctx or tokens)) if tokens and tokens > 0 else DEFAULT_MAX_OUTPUT_TOKENS,
+      "max_tokens": int(min(tokens if tokens and tokens > 0 else DEFAULT_MAX_OUTPUT_TOKENS, ctx if ctx and ctx > 0 else float("inf"))),
       "input": inputs or ["text"],
       **({"reasoning_efforts": efforts} if efforts else {}),
       "unit": model.get("unit") if model.get("unit") in REMOTE_UNITS else "inactive",
@@ -7847,7 +7851,7 @@ def remote_target(model):
     "name": model["name"],
     "ctx": model["ctx"],
     # A host that doesn't publish its cap yet gets the old default.
-    "max_tokens": model.get("max_tokens") or DEFAULT_MAX_OUTPUT_TOKENS,
+    "max_tokens": model.get("max_tokens") or min(DEFAULT_MAX_OUTPUT_TOKENS, model["ctx"] or DEFAULT_MAX_OUTPUT_TOKENS),
     "input": model["input"],
     "reasoning_efforts": model.get("reasoning_efforts"),
     "file": f"{model['host']}--{model['recipe']}",
@@ -7993,7 +7997,11 @@ def pi_overlay(rid=None):
   return path, target["provider"], target["model"]
 
 
-DEFAULT_MAX_OUTPUT_TOKENS = 16384
+# llama.cpp and other servers without a --max-tokens of their own put no cap on a reply, so this
+# is the agent's alone. Every model is set up to think, and at high effort a thinking model can
+# spend more than 16k tokens before its first word of answer: a smaller cap cuts the turn off
+# mid-thought. 64k matches the cap the shipped tensorfold recipes enforce.
+DEFAULT_MAX_OUTPUT_TOKENS = 65536
 
 
 def max_output_tokens(manifest):
@@ -8008,8 +8016,10 @@ def max_output_tokens(manifest):
   try:
     tokens = int(value)
   except (TypeError, ValueError):
-    return DEFAULT_MAX_OUTPUT_TOKENS
-  return min(tokens, manifest["variant"]["ctx"]) if tokens > 0 else DEFAULT_MAX_OUTPUT_TOKENS
+    tokens = 0
+  tokens = tokens if tokens > 0 else DEFAULT_MAX_OUTPUT_TOKENS
+  ctx = manifest["variant"].get("ctx")
+  return min(tokens, ctx) if ctx else tokens
 
 
 def model_inputs(manifest):
