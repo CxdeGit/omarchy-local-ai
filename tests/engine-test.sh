@@ -697,17 +697,24 @@ rtx5060_text = dict(rtx5060_media, recipes=["family-text"])
 check("the card's own list wins a same-size tie with the shared Blackwell list",
       a.match_class({"class": [blackwell_text, rtx5060_text]}, {}, blackwell_cards[1]) == rtx5060_text)
 blackwell_catalog = a.load_catalog()
+blackwell_basalt = "qwen4-35b-a3b-basalt-rtx5080"
+blackwell_inkling = "inkling-2-mini-basalt-rtx5080"
+blackwell_llama = "qwen4-35b-a3b-rtx5080"
 with patch.object(a.platform, "machine", return_value="x86_64"):
   for blackwell in (blackwell_cards[0], blackwell_cards[4]):
-    for visible, brain in (
-        (30.45, "qwen4-35b-a3b-basalt-rtx5080"),
-        (15.2, "qwen4-35b-a3b-rtx5080"),
+    for visible, voice_picks in (
+        (30.45, [blackwell_basalt, blackwell_inkling, blackwell_llama]),
+        (15.2, [blackwell_llama]),
     ):
       blackwell_profile = {"platform": "x86", "ram_class": a.ram_class(visible), "ram_gib": visible, "gpus": [blackwell]}
+      voice = a.voice_brain_recommendations(blackwell_catalog, blackwell_profile)
+      blackwell_entry = a.match_class(blackwell_catalog.best, blackwell_profile, blackwell)
+      check(f"{blackwell['family']} with {visible} GiB RAM orders Voice choices and keeps Inkling out of Text",
+            voice == voice_picks and blackwell_inkling not in a.class_recipes(blackwell_entry, "recipes"), str(voice))
       for field in ("recipes", "voice_brains"):
         pick, selected_variant, _, _ = a.resolve_best(blackwell_catalog, blackwell_profile, blackwell, field=field)
-        check(f"{blackwell['family']} with {visible} GiB RAM selects {brain} at 128K for {field}",
-              pick == brain and selected_variant["ctx"] == 131072, str((pick, selected_variant)))
+        check(f"{blackwell['family']} with {visible} GiB RAM selects {voice_picks[0]} at 128K for {field}",
+              pick == voice_picks[0] and selected_variant["ctx"] == 131072, str((pick, selected_variant)))
 with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", return_value=[]), \
      patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "nvidia_gpus", side_effect=AssertionError("unified platform should not probe discrete nvidia")), \
      patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}):

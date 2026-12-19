@@ -1,5 +1,5 @@
 # The recommendation per hardware class, in order. `use best` picks the first recipe in the
-# GPU and memory class that fits the machine. Later entries are fallbacks for static fit.
+# gpu/ram_class pair that fits the machine; later entries are fallbacks for static reasons only.
 # A bigger machine takes each kind's list from the nearest smaller class of its GPU that has one,
 # until its own class lists that kind. An empty list ends inheritance for that kind.
 # Kept by hand, and what the agents panel puts forward: any recipe whose runtime runs on a machine
