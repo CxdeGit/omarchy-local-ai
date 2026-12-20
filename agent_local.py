@@ -646,6 +646,115 @@ def combined_gpus(gpus):
   return combined
 
 
+# A card driving a display keeps this much of its VRAM for the desktop when a model could go on
+# another, and one busier than BUSY_PERCENT (a game, say) isn't given a model another card can take.
+DISPLAY_RESERVE_GIB = 1.5
+BUSY_PERCENT = 40
+
+
+def card_id(card):
+  """What names one card from run to run: its CUDA UUID, else its render node."""
+  return card.get("nvidia_uuid") or card.get("render_node") or card.get("family", "")
+
+
+def card_pool(profile, gpu):
+  """The combined GPU a discrete card, or several, belongs to, or None."""
+  ids = {card_id(card) for card in gpu_cards(gpu)}
+  return next((pool for pool in profile["gpus"]
+               if pool.get("cards") and ids <= {card_id(card) for card in pool["cards"]}), None)
+
+
+def card_device_dir(card):
+  if card.get("sysfs"):
+    return card["sysfs"]
+  if card.get("render_node"):
+    return os.path.realpath(os.path.join("/sys/class/drm", os.path.basename(card["render_node"]), "device"))
+  return ""
+
+
+def drives_display(card, drm_root="/sys/class/drm"):
+  """Whether a monitor is connected to the card: NVIDIA's says so itself, another's DRM connectors do."""
+  if card.get("vendor") == "nvidia":
+    return any(value.lower() == "enabled" for value in _nvidia_smi("display_active", card.get("nvidia_uuid") or card.get("nvidia_index")))
+  try:
+    names = [name for name in os.listdir(os.path.join(card_device_dir(card), "drm")) if re.fullmatch(r"card\d+", name)]
+    connectors = os.listdir(drm_root)
+  except OSError:
+    return False
+  return any(_read(os.path.join(drm_root, connector, "status")) == "connected"
+             for name in names for connector in connectors if connector.startswith(name + "-"))
+
+
+def card_busy_percent(card, samples=3, interval=0.2):
+  """How busy the card is, over a moment: a game or another job keeps it high. 0 where the driver doesn't say."""
+  readings = []
+  for sample in range(samples):
+    if sample:
+      time.sleep(interval)
+    if card.get("vendor") == "nvidia":
+      values = _nvidia_smi("utilization.gpu", card.get("nvidia_uuid") or card.get("nvidia_index"))
+      value = values[0] if values else ""
+    else:
+      value = _read(os.path.join(card_device_dir(card), "gpu_busy_percent"))
+    try:
+      readings.append(float(value))
+    except ValueError:
+      return 0.0
+  return sum(readings) / len(readings)
+
+
+def card_speeds(catalog, recipe, profile, cards):
+  """Each card's measured decode speed for the recipe, when every one has one; else None, as which
+  is faster can't be told."""
+  speeds = [(load_measurement(catalog, recipe, profile, card).get("long") or {}).get("decode_tok_s") for card in cards]
+  return speeds if all(speeds) else None
+
+
+def place(profile, manifest, variant=None, catalog=None, probe=True):
+  """The cards a model starts on. One that fits a card runs on one, chosen among those with room
+  for it now: one not busy with something else first (a game), then the faster where the recipe
+  was measured on each, then one driving no display, then the one with the most free. A
+  display's card needs room for the desktop beside the model. When no one card has that room, a
+  runtime that can split the model across the cards does, and a model too big for any card always
+  is split. probe=False leaves out how busy the cards are and how fast, for the status written
+  twice a second, which only asks whether a start would fit."""
+  gpu = choose_gpu(profile, manifest.get("gpu"))
+  pool = card_pool(profile, gpu) if discrete_gpu(gpu) else None
+  if not pool:
+    return gpu
+  variant = variant or manifest["variant"]
+  runtime = manifest.get("runtime") or {}
+  need = variant["peak_gpu_gib"]
+  frees = {}
+  for card in pool["cards"]:
+    if card["memory_gib"] >= need and runtime_supports(runtime, card):
+      frees[card_id(card)] = (card, free_memory(card)[1], drives_display(card))
+  roomy = [(card, free, display) for card, free, display in frees.values()
+           if free >= need + (DISPLAY_RESERVE_GIB if display else 0)]
+  if roomy:
+    busy = {card_id(card): probe and card_busy_percent(card) >= BUSY_PERCENT for card, _, _ in roomy}
+    speeds = None
+    if probe and catalog is not None and len({card["family"] for card, _, _ in roomy}) > 1:
+      speeds = card_speeds(catalog, manifest["recipe"], profile, [card for card, _, _ in roomy])
+    fast = {card_id(card): bool(speeds) and speed >= 0.9 * max(speeds) for (card, _, _), speed in zip(roomy, speeds or [0] * len(roomy))}
+    return max(roomy, key=lambda item: (not busy[card_id(item[0])], fast[card_id(item[0])], not item[2], item[1]))[0]
+  if runtime_supports(runtime, pool):
+    return pool
+  tight = [(card, free) for card, free, _ in frees.values() if free >= need]
+  return max(tight, key=lambda item: item[1])[0] if tight else gpu
+
+
+def model_gpu(profile, manifest):
+  """The GPU a model runs on as last started: the cards place() chose, else the one it was set up for."""
+  gpu = choose_gpu(profile, manifest.get("gpu")) if manifest.get("gpu") else choose_gpu(profile)
+  placed = manifest.get("placement")
+  pool = card_pool(profile, gpu) if placed and discrete_gpu(gpu) else None
+  for candidate in ([pool] + pool["cards"]) if pool else []:
+    if [card_id(card) for card in gpu_cards(candidate)] == placed:
+      return candidate
+  return gpu
+
+
 def discrete_variant(variant):
   """A variant sized for a discrete GPU: on unified memory the GPU's share is RAM, so a variant
   for it holds peak_ram_gib >= peak_gpu_gib, and one that needs less RAM than GPU memory can
@@ -1883,7 +1992,9 @@ def roomy_variant(recipe, variant, profile, gpu, *, allow_shorter=False):
   can give. An explicitly requested context can only use variants at that context."""
   if not discrete_gpu(gpu) or variant["peak_gpu_gib"] <= 0:
     return variant
-  room = free_memory(gpu)[1] + local_held_vram_gib(gpu)
+  # One card of several is judged by the roomiest, where its start places it.
+  pool = card_pool(profile, gpu) if not gpu.get("cards") else None
+  room = max(free_memory(card)[1] + local_held_vram_gib(card) for card in (pool["cards"] if pool else [gpu]))
   if variant["peak_gpu_gib"] <= room:
     return variant
   ctx = variant.get("ctx")
@@ -4048,9 +4159,9 @@ def make_room(variant, gpu, profile, keep):
     cgroup = props["ControlGroup"]
     manifest = load_model(rid) or {}
     try:
-      model_gpu = choose_gpu(profile, manifest.get("gpu")) if manifest.get("gpu") else choose_gpu(profile)
+      held_gpu = model_gpu(profile, manifest)
     except LocalError:
-      model_gpu = {}
+      held_gpu = {}
     need_ram_measure = ram_gap > 0 or peer_gap > 0 or (not discrete_vram and gpu_gap > 0)
     if need_ram_measure:
       raw_ram = held_bytes(cgroup)
@@ -4062,8 +4173,8 @@ def make_room(variant, gpu, profile, keep):
     if discrete_vram:
       g = gib(gpu_held_vram_bytes(cgroup, gpu))
     elif (gpu.get("vendor") != "cpu"
-          and model_gpu.get("vendor") == gpu.get("vendor")
-          and model_gpu.get("render_node") == gpu.get("render_node")
+          and held_gpu.get("vendor") == gpu.get("vendor")
+          and held_gpu.get("render_node") == gpu.get("render_node")
           and manifest.get("variant", {}).get("peak_gpu_gib", 0) > 0):
       g = r
     else:
@@ -5516,7 +5627,7 @@ def start_fit(manifest, profile):
   Rewritten with every start and stop, the moments free memory changes."""
   variant = manifest["variant"]
   try:
-    gpu = choose_gpu(profile, manifest.get("gpu"))
+    gpu = place(profile, manifest, probe=False)
   except LocalError as error:
     return False, error.short
   if variant["peak_gpu_gib"] > 0 and variant["peak_gpu_gib"] > gpu["memory_gib"]:
@@ -5550,7 +5661,7 @@ def add_clip_lengths(record, catalog, profile, pending=None):
   manifest_of = lambda rid: pending.get(rid) or load_model(rid)
   def gpu_of(manifest):
     try:
-      gpu = choose_gpu(profile, manifest.get("gpu"))
+      gpu = model_gpu(profile, manifest)
     except LocalError:
       return None
     # A pair's entry is this machine's own GPU, with its memory per node: the same card.
@@ -5615,10 +5726,10 @@ def model_record(rid, manifest, profile, catalog=None):
   if not error and unit == "failed":
     error = "Stopped unexpectedly"
   try:
-    model_gpu = choose_gpu(profile, manifest.get("gpu")) if manifest.get("gpu") else choose_gpu(profile)
+    placed_gpu = model_gpu(profile, manifest)
   except LocalError:
-    model_gpu = {}
-  memory_kind = "vram" if (discrete_gpu(model_gpu) and manifest["variant"]["peak_gpu_gib"] > 0) else "ram"
+    placed_gpu = {}
+  memory_kind = "vram" if (discrete_gpu(placed_gpu) and manifest["variant"]["peak_gpu_gib"] > 0) else "ram"
   return {
     # Why the last start failed, shown where the progress bar was.
     "error": error,
@@ -5645,6 +5756,8 @@ def model_record(rid, manifest, profile, catalog=None):
     "configurable": settings_configurable(recipe, settings_runtime(manifest, catalog) if catalog else manifest["runtime"]),
     "settings": manifest.get("settings") or {},
     "estimated": bool(manifest["variant"].get("estimated")),
+    # What it takes as set up, settings included: VRAM on a discrete GPU, else RAM.
+    "memory_gib": manifest["variant"]["peak_gpu_gib"] if memory_kind == "vram" else variant_memory_gib(manifest["variant"]),
     "unit": unit,
     "sub_state": props.get("SubState", ""),
     "result": props.get("Result", ""),
@@ -5673,7 +5786,7 @@ def pending_update(manifest, catalog, profile):
     runtime = catalog.runtimes.get((recipe or {}).get("runtime"))
     if not recipe or not runtime:
       return None
-    gpu = choose_gpu(profile, manifest["gpu"])
+    gpu = model_gpu(profile, manifest)
     # The context it was set up with stays the user's choice.
     base = base_variant(manifest)
     variant, _ = compatibility(catalog, rid, profile, gpu, base.get("ctx"))
@@ -6059,7 +6172,7 @@ def cmd_memory(argv):
     if props.get("ActiveState") in ("active", "activating", "reloading") and props.get("ControlGroup"):
       manifest = load_model(rid) or {}
       try:
-        gpu = choose_gpu(profile, manifest.get("gpu")) if manifest.get("gpu") else choose_gpu(profile)
+        gpu = model_gpu(profile, manifest)
       except LocalError:
         gpu = {}
       if discrete_gpu(gpu):
@@ -6332,7 +6445,8 @@ def _start(args, catalog, profile):
       raise LocalError(f"{rid} is stopping")
   # Here too, not only at refresh: refresh may be what the old hooks failed to run.
   repair_unit_hooks()
-  gpu = choose_gpu(profile, manifest["gpu"])
+  gpu = place(profile, manifest, catalog=catalog)
+  placement = [card_id(card) for card in gpu_cards(gpu)]
   # Shown as loading from the click on; the memory checks below take seconds.
   clear_error(rid)
   if voice_requested_ms is None:
@@ -6359,6 +6473,12 @@ def _start(args, catalog, profile):
                                    manifest["roles"], gpu, manifest["fileset"])
       # Keep the live unit's variant for systemd restarts. The next text start restores the saved setup.
       write_unit_files(rid, (voice_setup if variant != manifest["variant"] else "") + container)
+    elif placement != [card_id(card) for card in gpu_cards(model_gpu(profile, manifest))]:
+      write_unit_files(rid, render_container(rid, manifest["recipe"], manifest["runtime"], variant,
+                                             manifest["roles"], gpu, manifest["fileset"]))
+    if discrete_gpu(gpu) and manifest.get("placement") != placement:
+      manifest["placement"] = placement
+      write_atomic(model_manifest_path(rid), json.dumps(manifest, indent=2) + "\n")
     write_pair_setup(dict(manifest, variant=variant))
   except LocalError as error:
     record_error(rid, error.short)
@@ -6457,7 +6577,12 @@ def cmd_settings(argv):
   runtime = settings_runtime(manifest, catalog)
   if not settings_configurable(recipe, runtime):
     raise LocalError(f"{rid}'s settings can't be changed")
+  # Judged by the most it can be given, every card where its runtime splits a model across them;
+  # its start places it on the cards then.
   gpu = choose_gpu(profile, manifest["gpu"])
+  pool = card_pool(profile, gpu) if discrete_gpu(gpu) else None
+  if pool and runtime_supports(runtime, pool):
+    gpu = pool
   base = base_variant(manifest)
   shape = model_shape(rid, manifest)
   default = recipe_settings(recipe, runtime, base)
@@ -6487,7 +6612,7 @@ def cmd_settings(argv):
           manifest.pop(key, None)
         else:
           manifest[key] = value
-      write_unit_files(rid, render_container(rid, recipe, runtime, variant, manifest["roles"], gpu, manifest["fileset"]))
+      write_unit_files(rid, render_container(rid, recipe, runtime, variant, manifest["roles"], model_gpu(profile, manifest), manifest["fileset"]))
       write_atomic(model_manifest_path(rid), json.dumps(manifest, indent=2) + "\n")
       running = unit_active(rid)
       if running:

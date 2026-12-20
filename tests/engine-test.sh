@@ -787,6 +787,54 @@ with patch.object(a, "_read", side_effect=lambda path, default="": rx_used.get(p
 check("free memory on a combined GPU sums each card's free VRAM", rx_free[0] == 20.0 and round(rx_free[1], 2) == 24.84, str(rx_free))
 with patch.object(a, "drm_held_vram_bytes", side_effect=lambda cgroup, pdev: {"0000:0c:00.0": 3, "0000:0f:00.0": 4}[pdev]):
   check("VRAM held on a combined GPU counts every card", a.gpu_held_vram_bytes("/unit", rx_pair) == 7)
+
+# Where a start puts a model: rx_a drives the display.
+def placed(variant_gib, frees, busy=None, display="/dev/dri/renderD128", runtime=split_rt, family="amd-gfx1201", speeds=None, probe=True):
+  manifest = {"gpu": family, "runtime": runtime, "recipe": {}, "variant": {"peak_ram_gib": 4, "peak_gpu_gib": variant_gib}}
+  with patch.object(a, "free_memory", side_effect=lambda gpu: (20.0, sum(frees[c["render_node"]] for c in a.gpu_cards(gpu)))), \
+       patch.object(a, "drives_display", side_effect=lambda card: card["render_node"] == display), \
+       patch.object(a, "card_busy_percent", side_effect=lambda card: (busy or {}).get(card["render_node"], 0)), \
+       patch.object(a, "card_speeds", return_value=speeds):
+    gpu = a.place(rx_profile, manifest, catalog=SimpleNamespace(), probe=probe)
+  return [c["render_node"] for c in a.gpu_cards(gpu)]
+check("a model that fits one card starts on the one driving no display",
+      placed(15, {"/dev/dri/renderD128": 15.9, "/dev/dri/renderD129": 15.9}) == ["/dev/dri/renderD129"])
+check("the display's card is used when it keeps room for the desktop and the other is full",
+      placed(12, {"/dev/dri/renderD128": 14.2, "/dev/dri/renderD129": 2}) == ["/dev/dri/renderD128"])
+check("a model no one card has room for now is split across both",
+      placed(15, {"/dev/dri/renderD128": 14.2, "/dev/dri/renderD129": 10}) == ["/dev/dri/renderD128", "/dev/dri/renderD129"])
+check("a model too big for any card is split",
+      placed(22, {"/dev/dri/renderD128": 15.9, "/dev/dri/renderD129": 15.9}, family="amd-gfx1201-x2") == ["/dev/dri/renderD128", "/dev/dri/renderD129"])
+check("a busy card is passed over for one that's idle, even one driving no display",
+      placed(8, {"/dev/dri/renderD128": 15.9, "/dev/dri/renderD129": 15.9}, busy={"/dev/dri/renderD129": 90}, display="") == ["/dev/dri/renderD128"])
+check("a busy display card is left to the game when the other card has room",
+      placed(8, {"/dev/dri/renderD128": 15.9, "/dev/dri/renderD129": 12}, busy={"/dev/dri/renderD128": 95}) == ["/dev/dri/renderD129"])
+check("a runtime that can't split keeps a model on the one card with room",
+      placed(15, {"/dev/dri/renderD128": 15.2, "/dev/dri/renderD129": 10}, runtime={"gpus": ["amd"]}) == ["/dev/dri/renderD128"])
+rx_xtx = dict(rx_a, family="amd-gfx1100", render_node="/dev/dri/renderD130", vram_gib=23.98, memory_gib=23.98, pdev="0000:10:00.0")
+xtx_profile = {"gpus": [rx_a, rx_xtx] + a.combined_gpus([rx_a, rx_xtx])}
+with patch.object(a, "free_memory", side_effect=lambda gpu: (20.0, 20.0)), patch.object(a, "drives_display", return_value=False), \
+     patch.object(a, "card_busy_percent", return_value=0), \
+     patch.object(a, "load_measurement", side_effect=lambda catalog, recipe, profile, card: {"long": {"decode_tok_s": 90 if card["family"] == "amd-gfx1100" else 60}}):
+  faster = a.place(xtx_profile, {"gpu": "amd-gfx1201", "runtime": split_rt, "recipe": {}, "variant": {"peak_ram_gib": 4, "peak_gpu_gib": 8}},
+                   catalog=SimpleNamespace())
+check("where the recipe was measured on both cards, the faster one is chosen", faster["family"] == "amd-gfx1100", faster["family"])
+check("a status write's fit skips sampling how busy the cards are",
+      placed(8, {"/dev/dri/renderD128": 12, "/dev/dri/renderD129": 15.9}, busy={"/dev/dri/renderD129": 90}, display="", probe=False) == ["/dev/dri/renderD129"])
+placed_manifest = {"gpu": "amd-gfx1201", "placement": ["/dev/dri/renderD129"]}
+check("a model is found on the cards it last started on",
+      a.model_gpu(rx_profile, placed_manifest)["render_node"] == "/dev/dri/renderD129"
+      and a.model_gpu(rx_profile, dict(placed_manifest, placement=["/dev/dri/renderD128", "/dev/dri/renderD129"])) is rx_pair
+      and a.model_gpu(rx_profile, {"gpu": "amd-gfx1201"})["render_node"] == "/dev/dri/renderD128")
+with tempfile.TemporaryDirectory() as drm:
+  for name, status in (("card1-DP-1", "connected"), ("card1-HDMI-A-1", "disconnected"), ("card2-DP-2", "disconnected")):
+    os.makedirs(os.path.join(drm, name))
+    Path(drm, name, "status").write_text(status + "\n")
+  for card, node in (("card1", "a"), ("card2", "b")):
+    os.makedirs(os.path.join(drm, "dev-" + node, "drm", card))
+  check("a card drives a display when one of its connectors is connected",
+        a.drives_display(dict(rx_a, sysfs=os.path.join(drm, "dev-a")), drm_root=drm)
+        and not a.drives_display(dict(rx_b, sysfs=os.path.join(drm, "dev-b")), drm_root=drm))
 split_errors = a.validate_runtime("split", dict(runtime, split_cards="yes")) + a.validate_runtime("split", dict(runtime, split_cards=True, gpus=["cpu"], run={}))
 check("validate_runtime requires split_cards to be a boolean on a GPU runtime",
       any("split_cards: must be true or false" in e for e in split_errors)
