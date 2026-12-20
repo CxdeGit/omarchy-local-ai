@@ -842,6 +842,11 @@ check("a copy follows its original's setup and keeps its own id, number, pin and
       synced["fileset"] == "new" and synced["image"] == "img:2" and synced["variant"] == fleet_original["variant"]
       and synced["recipe_id"] == "worker-copy-2" and synced["copy_of"] == "worker" and synced["copy_number"] == 2
       and synced["pin"] == "/dev/dri/renderD129" and synced["placement"] == ["/dev/dri/renderD129"], str(synced))
+check("a copy of a model whose first-start checks are still owed owes them too, and one checked owes none",
+      a.synced_copy(fleet_copy, dict(fleet_original, unchecked=True), SimpleNamespace()).get("unchecked") is True
+      and "unchecked" not in synced)
+check("a pin to a kind of card that's gone is stale, not an error",
+      a.pinned_card(rx_profile, dict(pin_manifest, gpu="nvidia-sm120", pin="GPU-gone")) is None)
 with patch.object(a, "load_model", side_effect={"worker-copy-2": fleet_copy, "worker": fleet_original}.get), \
      patch.object(a, "known_models", return_value=["worker", "worker-copy-2"]):
   check("a copy runs from its original's weights, and is found among its copies",
@@ -1828,6 +1833,14 @@ for name in ("c" * 16, "c" * 16 + ".rank0", "d" * 16, "d" * 16 + ".rank0"):
   (base / name).mkdir(parents=True)
 a.prune_filesets("keep", "c" * 16)
 check("pruning keeps a file set's rank inputs and drops the others'", sorted(p.name for p in base.iterdir()) == ["c" * 16, "c" * 16 + ".rank0"])
+for name in ("e" * 16, "f" * 16, "0" * 16):
+  (base / name).mkdir(parents=True)
+with patch.object(a, "copies_of", return_value=["keep-copy-2", "keep-copy-3"]), \
+     patch.object(a, "unit_active", side_effect=lambda rid: rid == "keep-copy-2"), \
+     patch.object(a, "load_model", side_effect=lambda rid: {"keep-copy-2": {"fileset": "f" * 16}, "keep-copy-3": {"fileset": "0" * 16}}.get(rid)):
+  a.prune_filesets("keep", "e" * 16)
+check("pruning keeps the file set a running copy still mounts, and drops a stopped copy's",
+      sorted(p.name for p in base.iterdir()) == ["e" * 16, "f" * 16], str(sorted(p.name for p in base.iterdir())))
 with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", side_effect=lambda: []), patch.object(a, "intel_gpus", return_value=[]):
   check("no pair without a record of one", "pair" not in a.machine_profile())
   Path(a.pair_path()).parent.mkdir(parents=True, exist_ok=True)
@@ -2332,6 +2345,13 @@ rec = cat.recipes[rid]
 rt = cat.runtimes[rec["runtime"]]
 with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine_profile", return_value=profile), patch.object(a, "compatibility", return_value=(variant, "")), patch.object(a, "preflight"), patch.object(a, "build_artifacts", return_value=([], {"model": "model.gguf"})), patch.object(a, "materialize", return_value="a" * 16), patch.object(a, "ensure_image"), patch.object(a, "ensure_key", return_value="test-key"), patch.object(a, "unit_active", return_value=False), patch.object(a, "check_headroom", side_effect=a.LocalError(a.NOT_ENOUGH_MEMORY)), patch.object(a, "write_unit_files"), patch.object(a, "refresh_list_cache"), patch.object(a, "write_status"), patch.object(a, "prune_filesets"):
   check("memory-busy first setup succeeds without activation", a.cmd_use([rid]) == 0 and a.load_model(rid)["unchecked"])
+  placed_with = {}
+  def place_and_stop(profile_, manifest_, *args, **kwargs):
+    placed_with.update(manifest_)
+    raise a.LocalError("placed")
+  with patch.object(a, "load_model", return_value={"recipe_id": rid, "pin": "/dev/dri/renderD129"}), patch.object(a, "place", side_effect=place_and_stop):
+    raises("setting a model up again places it", lambda: a.cmd_use([rid]), "placed")
+  check("setting a model up again, as an update does, keeps the card it was pinned to", placed_with.get("pin") == "/dev/dri/renderD129", str(placed_with.get("pin")))
 for response, succeeds in (([(200, b"")], False),
                            ([(401, b""), (200, b'{"data":[{"id":"other"}]}')], False),
                            ([(401, b""), (200, json.dumps({"data": [{"id": rid}]}).encode())], True)):

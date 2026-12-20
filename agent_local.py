@@ -758,7 +758,11 @@ def pinned_card(profile, manifest):
   pin = manifest.get("pin")
   if not pin:
     return None
-  gpu = choose_gpu(profile, manifest.get("gpu"))
+  try:
+    gpu = choose_gpu(profile, manifest.get("gpu"))
+  except LocalError:
+    # The kind of card it was set up for is gone with the pinned one: a stale pin.
+    return None
   pool = card_pool(profile, gpu) if discrete_gpu(gpu) else None
   return next((card for card in (pool["cards"] if pool else []) if card_id(card) == pin), None)
 
@@ -2853,8 +2857,10 @@ def prune_filesets(rid, keep):
   # A paired recipe's rank folders go with their file set, and only the current generation's stay.
   generation = rank_generation(manifest.get("runtime"))
   current = f"{keep}.{generation}." if generation else f"{keep}."
+  # A running copy's unit mounts the set it started on until its next start moves it to this one.
+  kept = {keep} | {(load_model(other) or {}).get("fileset") for other in copies_of(rid) if unit_active(other)}
   for name in os.listdir(base):
-    if name != keep and not name.startswith(current):
+    if name not in kept and not name.startswith(current):
       shutil.rmtree(os.path.join(base, name), ignore_errors=True)
   # The peer's copies too, once the setup that replaced them is the current one.
   setup = manifest.get("pair")
@@ -5585,8 +5591,12 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
   if variant != compatibility(catalog, rid, profile, gpu, variant.get("ctx"))[0]:
     # Set up for the room the card had: kept, so the larger variant isn't offered as an update.
     manifest["variant_for_room"] = True
-  # The settings chosen for an earlier setup carry over to this one.
-  settings = (load_model(rid) or {}).get("settings")
+  # The settings chosen for an earlier setup carry over to this one, and so does the card it was
+  # pinned to, while that card is still here.
+  previous = load_model(rid) or {}
+  settings = previous.get("settings")
+  if previous.get("pin"):
+    manifest["pin"] = previous["pin"]
   if settings and settings_configurable(recipe, runtime):
     shape = model_shape(rid, manifest)
     try:
@@ -6581,10 +6591,13 @@ def _start(args, catalog, profile):
       raise LocalError(f"{rid} is a copy of {manifest['copy_of']}, which isn't set up")
     synced = synced_copy(manifest, original, catalog)
     if synced != manifest:
+      moved = synced["fileset"] != manifest["fileset"]
       manifest = synced
       write_atomic(model_manifest_path(rid), json.dumps(manifest, indent=2) + "\n")
       write_unit_files(rid, render_container(rid, manifest["recipe"], manifest["runtime"], manifest["variant"],
                                              manifest["roles"], model_gpu(profile, manifest), manifest["fileset"]))
+      if moved:
+        prune_filesets(manifest["copy_of"], original["fileset"])
   gpu = place(profile, manifest, catalog=catalog)
   placement = [card_id(card) for card in gpu_cards(gpu)]
   # Shown as loading from the click on; the memory checks below take seconds.
@@ -6613,7 +6626,8 @@ def _start(args, catalog, profile):
                                    manifest["roles"], gpu, manifest["fileset"])
       # Keep the live unit's variant for systemd restarts. The next text start restores the saved setup.
       write_unit_files(rid, (voice_setup if variant != manifest["variant"] else "") + container)
-    elif placement != [card_id(card) for card in gpu_cards(model_gpu(profile, manifest))]:
+    # By the cards the unit was written for: model_gpu stands in another for a card that's gone.
+    elif placement != (manifest.get("placement") or [card_id(card) for card in gpu_cards(model_gpu(profile, manifest))]):
       write_unit_files(rid, render_container(rid, manifest["recipe"], manifest["runtime"], variant,
                                              manifest["roles"], gpu, manifest["fileset"]))
     if discrete_gpu(gpu) and manifest.get("placement") != placement:
@@ -6666,6 +6680,10 @@ def _start(args, catalog, profile):
       write_status(catalog, profile)
       raise
     manifest.pop("unchecked")
+    # A copy runs its original's files on its server, so they pass with it.
+    original = load_model(manifest["copy_of"]) if manifest.get("copy_of") else None
+    if original and original.pop("unchecked", None):
+      write_atomic(model_manifest_path(manifest["copy_of"]), json.dumps(original, indent=2) + "\n")
   # The unit only reports started once the model is loaded and healthy, so
   # what memory went since the check is what it holds. A setup saved while
   # memory was busy gets its first measurement here; later starts refresh it.
@@ -6879,6 +6897,9 @@ def synced_copy(copy, original, catalog):
   of the original reaches its copies."""
   synced = {key: value for key, value in original.items() if key not in ("base_variant", "unchecked", *COPY_OWN)}
   synced.update({key: copy[key] for key in COPY_OWN if key in copy})
+  # Its first start runs the checks an original set up while memory was busy still owes.
+  if original.get("unchecked"):
+    synced["unchecked"] = True
   base = base_variant(original)
   synced["variant"] = base
   if synced.get("settings"):
