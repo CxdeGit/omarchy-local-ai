@@ -15,33 +15,33 @@ kernel = "7.3.6-17-omarchy"
 cpu = "Intel(R) Core(TM) Ultra X7 358H"
 
 [memory]
-observed_at_load_gib = 20.1
-min_available_during_bench_gib = 6.8
+observed_at_load_gib = 19.9
+min_available_during_bench_gib = 6.4
 total_gib = 30.9
 
 [short]
 prompt_tokens = 46
 completion_tokens = 512
-ttft_s = 0.61
-prefill_tok_s = 75.4
-decode_tok_s = 29.0
-total_s = 18.25
+ttft_s = 0.62
+prefill_tok_s = 74.6
+decode_tok_s = 26.8
+total_s = 19.65
 
 [long]
 prompt_tokens = 38587
 completion_tokens = 512
-ttft_s = 102.74
-prefill_tok_s = 375.6
-decode_tok_s = 25.6
-total_s = 122.69
+ttft_s = 103.19
+prefill_tok_s = 373.9
+decode_tok_s = 24.4
+total_s = 124.16
 
 [edit]
 prompt_tokens = 2891
 completion_tokens = 512
-ttft_s = 6.26
-prefill_tok_s = 461.6
-decode_tok_s = 31.4
-total_s = 22.51
+ttft_s = 5.89
+prefill_tok_s = 490.5
+decode_tok_s = 33.2
+total_s = 21.26
 
 [[artifacts]]
 repo = "ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF"
