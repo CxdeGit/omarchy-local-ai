@@ -876,7 +876,7 @@ check("fleets are offered with 24 GiB across cards or 48 GiB unified, and not be
       and "needs 48 GiB" in a.fleet_unavailable(uma(32)) and a.fleet_unavailable(uma(64)) == "")
 fleet_preset = {"id": "f", "name": "F", "member": [{"recipe": "worker", "role": "worker", "count": 2, "ctx": 32768},
                                                    {"recipe": "lead", "role": "lead"}]}
-def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None):
+def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None):
   needs = needs or {"lead": 9, "worker": 7.5}
   models = {rid: {"recipe_id": rid, "variant": {"peak_gpu_gib": needs[rid], "peak_ram_gib": 2}} for rid in needs}
   models["old"] = {"recipe_id": "old", "variant": {"peak_gpu_gib": 9, "peak_ram_gib": 2}, "observed": {"gpu_used_gib": 8},
@@ -884,11 +884,53 @@ def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None):
   with patch.object(a, "load_model", side_effect=lambda rid: models.get(rid)), patch.object(a, "copies_of", return_value=[]), \
        patch.object(a, "unit_active", side_effect=lambda rid: rid in running), patch.object(a, "running_models", return_value=set(running)), \
        patch.object(a, "load_fleet", return_value=fleet), \
-       patch.object(a, "chosen_settings", side_effect=lambda manifest, catalog, settings: (None, dict(manifest["variant"], ctx=settings.get("ctx", 65536)), None, {}, None)), \
+       patch.object(a, "chosen_settings", side_effect=lambda manifest, catalog, settings: ((runtimes or {}).get(manifest["recipe_id"], {"gpus": ["amd"]}),
+                                                                                   dict(manifest["variant"], ctx=settings.get("ctx", 65536)), None, {}, None)), \
        patch.object(a, "free_memory", side_effect=lambda card: (24.0, frees[card["render_node"]])), \
        patch.object(a, "drives_display", side_effect=lambda card: card["render_node"] == "/dev/dri/renderD128"), \
        patch.object(a, "card_busy_percent", side_effect=lambda card: 90 if card["render_node"] in busy else 0):
     return a.fleet_plan(SimpleNamespace(), rx_profile, fleet_preset)
+fleet_unrunnable = fleet_planned({"/dev/dri/renderD128": 15.8, "/dev/dri/renderD129": 15.8}, runtimes={"lead": {"gpus": ["nvidia-discrete"]}})
+check("a fleet member goes only on a card its runtime can run on",
+      not fleet_unrunnable["fits"] and next(m for m in fleet_unrunnable["members"] if m["id"] == "lead")["gpu"] is None, str(fleet_unrunnable["reason"]))
+b580_card = {"vendor": "intel", "family": "intel-arc-b580", "unified": False, "memory_gib": 11.88, "vram_gib": 11.88, "vram_class": 12, "render_node": "/dev/dri/renderD129"}
+b580_pair = [b580_card, dict(b580_card, render_node="/dev/dri/renderD130")]
+check("two 12 GB cards that report a little less are offered fleets", a.fleet_unavailable({"gpus": b580_pair + a.combined_gpus(b580_pair)}) == "")
+raises("a custom fleet's member that isn't a table is an error, not a crash",
+       lambda: a.fleet_spec(SimpleNamespace(recipes=fleet_recipes), '{"member": [null, {"recipe": "lead", "role": "lead"}]}'), "must be a table")
+def fleet_started(start_result=lambda rid: 0):
+  events, active = [], {"lead", "worker"}
+  swap = {"fits": True, "name": "Swap", "replaces": [], "members": [
+    {"id": "lead", "recipe": "lead", "role": "lead", "new": False, "settings": {}, "card": "renderD129", "gpu": 1},
+    {"id": "worker", "recipe": "worker", "role": "worker", "new": False, "settings": {}, "card": "renderD128", "gpu": 0}]}
+  pins = {"lead": "renderD128", "worker": "renderD129"}
+  def stop(rid):
+    events.append(("stop", rid))
+    active.discard(rid)
+  def start(args, catalog, profile):
+    events.append(("start", args.recipe))
+    result = start_result(args.recipe)
+    if result == 0:
+      active.add(args.recipe)
+    return result
+  with patch.object(a, "fleet_plan", return_value=swap), patch.object(a, "say"), \
+       patch.object(a, "resolve_model", side_effect=lambda rid: {"recipe_id": rid, "variant": {}, "pin": pins[rid]}), \
+       patch.object(a, "chosen_settings", return_value=({}, {}, {}, {}, None)), patch.object(a, "save_settings"), \
+       patch.object(a, "unit_active", side_effect=lambda rid: rid in active), patch.object(a, "stop_unit", side_effect=stop), \
+       patch.object(a, "_start", side_effect=start), patch.object(a, "write_status"), patch.object(a, "write_atomic"):
+    try:
+      a.fleet_start(SimpleNamespace(), rx_profile, fleet_preset)
+    except (a.LocalError, KeyboardInterrupt) as error:
+      events.append(("error", type(error).__name__))
+  return events
+check("a fleet whose models trade cards stops both before starting either",
+      fleet_started() == [("stop", "lead"), ("stop", "worker"), ("start", "lead"), ("start", "worker")], str(fleet_started()))
+check("a member stopped while it loads fails the fleet and stops the ones it started",
+      fleet_started(lambda rid: 1 if rid == "worker" else 0)[-3:] == [("stop", "worker"), ("stop", "lead"), ("error", "LocalError")])
+def interrupted(rid):
+  raise KeyboardInterrupt
+check("an interrupt while a member loads stops that member too",
+      fleet_started(interrupted)[-2:] == [("stop", "lead"), ("error", "KeyboardInterrupt")])
 fleet_layout = fleet_planned({"/dev/dri/renderD128": 14.4, "/dev/dri/renderD129": 15.8})
 check("a fleet starts largest first: the lead where it fits most snugly, beside the desktop, and the workers together",
       fleet_layout["fits"] and [(m["id"], m["role"], m["gpu"], m["new"]) for m in fleet_layout["members"]]
@@ -931,6 +973,18 @@ with tempfile.TemporaryDirectory() as sysfs:
         awake(["worker"], {"a": "auto", "b": "auto"}) == {"a": "auto", "b": "on"})
   check("the card is let suspend again once its last model stops", awake([], {"a": "auto", "b": "on"}) == {"a": "auto", "b": "auto"})
   check("a card held awake by someone else stays as they set it", awake([], {"a": "on", "b": "on"}) == {"a": "on", "b": "on"})
+  with tempfile.TemporaryDirectory() as marks_dir:
+    def awake_as(uid, running):
+      with patch.object(a, "awake_dir", return_value=marks_dir), patch.object(a.os, "getuid", return_value=uid), \
+           patch.object(a, "load_model", side_effect=lambda rid: {"gpu": "amd-gfx1201"}), \
+           patch.object(a, "model_gpu", side_effect=lambda profile, manifest: drm_b):
+        a.keep_cards_awake(drm_profile, running)
+      return a._read(control("b"))
+    Path(control("b")).write_text("auto")
+    awake_as(1000, ["worker"])
+    awake_as(1001, ["theirs"])
+    check("a card stays awake while another user's model still runs on it", awake_as(1000, []) == "on")
+    check("and suspends again once the last user's model there stops", awake_as(1001, []) == "auto")
 placed_manifest = {"gpu": "amd-gfx1201", "placement": ["/dev/dri/renderD129"]}
 check("a model is found on the cards it last started on",
       a.model_gpu(rx_profile, placed_manifest)["render_node"] == "/dev/dri/renderD129"

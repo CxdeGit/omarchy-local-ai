@@ -6182,43 +6182,65 @@ def write_status(catalog, profile, transitions=None, pending=None, publish=True)
     return record
 
 
+AWAKE_SHARED_DIR = "/run/omarchy-local-ai/awake"
+
+
+def awake_dir():
+  """Where the engine marks the cards its models hold awake: the folder the package's tmpfiles.d
+  entry makes at boot for every user, so one user's engine doesn't let a card another user's
+  models run on suspend; else this user's own."""
+  if os.path.isdir(AWAKE_SHARED_DIR) and not os.path.islink(AWAKE_SHARED_DIR):
+    return AWAKE_SHARED_DIR
+  path = os.path.join(state_dir(), "awake")
+  ensure_dir(path)
+  return path
+
+
+def touch_mark(path):
+  os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644))
+
+
 def keep_cards_awake(profile, running):
   """A discrete AMD card with no display runtime-suspends seconds after its last job, and the
   driver moves its VRAM out to system RAM, and back at the next request: a model on it waits on
-  that copy after every pause. A card a model runs on is held awake until the last one there
-  stops, where system/70-omarchy-local-ai-gpu-awake.rules lets the engine; a card someone else
-  set is left as it is."""
+  that copy after every pause. A card a model runs on is held awake until the last model there,
+  any user's, stops, where system/70-omarchy-local-ai-gpu-awake.rules lets the engine; a card
+  someone else set is left as it is. Each user's engine marks a card it holds with its uid, and
+  with .set where it was the one to hold it awake."""
   held = set()
   for rid in running:
     manifest = load_model(rid)
     if manifest:
       with contextlib.suppress(LocalError):
         held |= {card_id(card) for card in gpu_cards(model_gpu(profile, manifest))}
-  path = os.path.join(state_dir(), "awake-cards.json")
-  try:
-    ours = set(json.loads(_read(path, "[]")))
-  except ValueError:
-    ours = set()
-  kept = set(ours)
+  marks = awake_dir()
+  me = str(os.getuid())
   for card in single_cards(profile):
     if card.get("vendor") != "amd" or card.get("unified") or not card.get("sysfs"):
       continue
     control = os.path.join(card["sysfs"], "power", "control")
-    now = _read(control)
+    key = hashlib.sha256(control.encode()).hexdigest()[:16]
+    mine, set_here = os.path.join(marks, f"{key}.{me}"), os.path.join(marks, f"{key}.{me}.set")
     try:
-      if card_id(card) in held and now == "auto":
-        with open(control, "w") as handle:
-          handle.write("on")
-        kept.add(control)
-      elif card_id(card) not in held and control in ours:
-        if now == "on":
+      if card_id(card) in held:
+        touch_mark(mine)
+        if _read(control) == "auto":
+          with open(control, "w") as handle:
+            handle.write("on")
+          touch_mark(set_here)
+      elif os.path.exists(mine):
+        os.unlink(mine)
+        names = [name for name in os.listdir(marks) if name.startswith(f"{key}.")]
+        if any(not name.endswith(".set") for name in names):
+          continue
+        # The last to let go lets it suspend, whoever's engine held it awake.
+        if any(name.endswith(".set") for name in names) and _read(control) == "on":
           with open(control, "w") as handle:
             handle.write("auto")
-        kept.discard(control)
+        with contextlib.suppress(FileNotFoundError):
+          os.unlink(set_here)
     except OSError:
       continue
-  if kept != ours:
-    write_atomic(path, json.dumps(sorted(kept)) + "\n")
 
 
 def _nvidia_compute_vram_bytes(pids, device=None):
@@ -7037,10 +7059,16 @@ def validate_fleets(fleets, recipes):
     if not isinstance(preset.get("name"), str) or not preset["name"]:
       errors.append(f"{where}: needs a name")
     members = preset.get("member", [])
-    if [member.get("role") for member in members].count("lead") != 1:
+    if not isinstance(members, list):
+      errors.append(f"{where}: member must be a list")
+      continue
+    if [member.get("role") for member in members if isinstance(member, dict)].count("lead") != 1:
       errors.append(f"{where}: needs exactly one lead")
     for number, member in enumerate(members):
       at = f"{where} member[{number}]"
+      if not isinstance(member, dict):
+        errors.append(f"{at}: must be a table of recipe, role and settings")
+        continue
       if member.get("recipe") not in recipes:
         errors.append(f"{at}: unknown recipe {member.get('recipe')}")
       elif recipe_kind(recipes[member["recipe"]]) != "text":
@@ -7076,7 +7104,8 @@ def fleet_unavailable(profile):
       return (f"Tiny Fleet needs {FLEET_MIN_UNIFIED_GIB} GiB of memory the GPU can use; "
               f"this machine's can use {cards[0]['memory_gib']:.0f}")
     return ""
-  total = sum(card["memory_gib"] for card in cards)
+  # By the size each card is sold as: two 12 GB cards report 11.88 GiB each.
+  total = sum(card.get("vram_class") or card["memory_gib"] for card in cards)
   if total < FLEET_MIN_DISCRETE_GIB:
     return f"Tiny Fleet needs {FLEET_MIN_DISCRETE_GIB} GiB of VRAM across this machine's cards; they have {total:.0f}"
   return ""
@@ -7185,12 +7214,12 @@ def fleet_plan(catalog, profile, preset, probe=True):
     original = load_model(rid)
     manifest = load_model(instance["id"]) if not instance["new"] else original
     try:
-      _, variant, _, _, _ = chosen_settings(manifest, catalog, instance["settings"])
+      runtime, variant, _, _, _ = chosen_settings(manifest, catalog, instance["settings"])
     except LocalError as error:
       plan["reason"] = f"{rid}: {error}"
       return plan
     instance.update(need_gib=variant["peak_gpu_gib"], ram_gib=variant["peak_ram_gib"], ctx=variant.get("ctx"),
-                    running=not instance["new"] and unit_active(instance["id"]))
+                    running=not instance["new"] and unit_active(instance["id"]), runtime=runtime)
   room = {}
   for card in cards:
     available, free = free_memory(card)
@@ -7227,7 +7256,8 @@ def fleet_plan(catalog, profile, preset, probe=True):
   order = sorted(instances, key=lambda instance: (-instance["need_gib"], instance["role"] != "lead"))
   short = None
   for instance in order:
-    fitting = [entry for entry in room.values() if not entry["busy"] and entry["room_gib"] >= instance["need_gib"]]
+    fitting = [entry for entry in room.values() if not entry["busy"] and entry["room_gib"] >= instance["need_gib"]
+               and runtime_supports(instance["runtime"], entry["card"])]
     if not fitting:
       short = short or instance
       instance.update(gpu=None, card=None)
@@ -7279,6 +7309,9 @@ def fleet_start(catalog, profile, preset):
     say(f"Stopping {rid}, of the fleet this replaces")
     stop_unit(rid)
   try:
+    # Every member that moves or restarts stops before any starts: the plan gave their memory
+    # back, so one may be placed where another still runs.
+    prepared = []
     for member in plan["members"]:
       rid = member["id"]
       if member["new"]:
@@ -7291,10 +7324,14 @@ def fleet_start(catalog, profile, preset):
         if unit_active(rid):
           say(f"Restarting {rid} for the fleet")
           stop_unit(rid)
+      prepared.append((member, rid))
+    for member, rid in prepared:
       if not unit_active(rid):
         say(f"Starting {rid} on GPU {member['gpu']} as {member['role']}")
-        _start(argparse.Namespace(recipe=rid, make_room=False), catalog, profile)
+        # Counted before it's started, so an interrupt while it loads stops it too.
         started.append(rid)
+        if _start(argparse.Namespace(recipe=rid, make_room=False), catalog, profile) != 0:
+          raise LocalError(f"{rid} was stopped while it loaded, so {plan['name']} didn't start")
       members.append({"id": rid, "role": member["role"], "gpu": member["gpu"]})
   except (LocalError, KeyboardInterrupt):
     for rid in reversed(started):
