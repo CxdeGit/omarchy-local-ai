@@ -876,7 +876,7 @@ check("fleets are offered with 24 GiB across cards or 48 GiB unified, and not be
       and "needs 48 GiB" in a.fleet_unavailable(uma(32)) and a.fleet_unavailable(uma(64)) == "")
 fleet_preset = {"id": "f", "name": "F", "member": [{"recipe": "worker", "role": "worker", "count": 2, "ctx": 32768},
                                                    {"recipe": "lead", "role": "lead"}]}
-def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None):
+def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None, profile=None):
   needs = needs or {"lead": 9, "worker": 7.5}
   models = {rid: {"recipe_id": rid, "variant": {"peak_gpu_gib": needs[rid], "peak_ram_gib": 2}} for rid in needs}
   models["old"] = {"recipe_id": "old", "variant": {"peak_gpu_gib": 9, "peak_ram_gib": 2}, "observed": {"gpu_used_gib": 8},
@@ -889,7 +889,10 @@ def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=N
        patch.object(a, "free_memory", side_effect=lambda card: (24.0, frees[card["render_node"]])), \
        patch.object(a, "drives_display", side_effect=lambda card: card["render_node"] == "/dev/dri/renderD128"), \
        patch.object(a, "card_busy_percent", side_effect=lambda card: 90 if card["render_node"] in busy else 0):
-    return a.fleet_plan(SimpleNamespace(), rx_profile, fleet_preset)
+    return a.fleet_plan(SimpleNamespace(), profile or rx_profile, fleet_preset)
+halo_fleet = {"gpus": [{"vendor": "amd", "family": "amd-strix-halo", "unified": True, "memory_gib": 64.0, "render_node": "/dev/dri/renderD128"}]}
+halo_again = fleet_planned({"/dev/dri/renderD128": 20.0}, running=("lead", "worker"), profile=halo_fleet)
+check("a fleet running on a unified GPU gives its memory back to be placed again", halo_again["fits"], str(halo_again["reason"]))
 fleet_unrunnable = fleet_planned({"/dev/dri/renderD128": 15.8, "/dev/dri/renderD129": 15.8}, runtimes={"lead": {"gpus": ["nvidia-discrete"]}})
 check("a fleet member goes only on a card its runtime can run on",
       not fleet_unrunnable["fits"] and next(m for m in fleet_unrunnable["members"] if m["id"] == "lead")["gpu"] is None, str(fleet_unrunnable["reason"]))
@@ -991,6 +994,15 @@ check("a model is found on the cards it last started on",
       a.model_gpu(rx_profile, placed_manifest)["render_node"] == "/dev/dri/renderD129"
       and a.model_gpu(rx_profile, dict(placed_manifest, placement=["/dev/dri/renderD128", "/dev/dri/renderD129"])) is rx_pair
       and a.model_gpu(rx_profile, {"gpu": "amd-gfx1201"})["render_node"] == "/dev/dri/renderD128")
+rtx_a = {"vendor": "nvidia", "family": "nvidia-sm89", "unified": False, "nvidia_uuid": "GPU-a", "memory_gib": 24.0}
+rtx_b = dict(rtx_a, nvidia_uuid="GPU-b")
+rtx_old = dict(rtx_a, family="nvidia-sm75", nvidia_uuid="GPU-c", memory_gib=8.0)
+rtx_pair = {"vendor": "nvidia", "family": "nvidia-sm89-x2", "unified": False, "cards": [rtx_a, rtx_b]}
+rtx_trio = {"vendor": "nvidia", "family": "nvidia-sm75+nvidia-sm89-x2", "unified": False, "cards": [rtx_a, rtx_b, rtx_old]}
+rtx_profile = {"gpus": [rtx_a, rtx_b, rtx_old, rtx_trio, rtx_pair]}
+with patch.object(a, "choose_gpu", return_value=rtx_a):
+  check("a model split over two of three cards is found on that pair",
+        a.model_gpu(rtx_profile, {"gpu": "nvidia-sm89", "placement": ["GPU-a", "GPU-b"]}) is rtx_pair)
 with tempfile.TemporaryDirectory() as drm:
   for name, status in (("card1-DP-1", "connected"), ("card1-HDMI-A-1", "disconnected"), ("card2-DP-2", "disconnected")):
     os.makedirs(os.path.join(drm, name))
@@ -2284,6 +2296,14 @@ with patch.object(a, "load_catalog"), patch.object(a, "machine_profile", return_
      contextlib.redirect_stdout(json_out), contextlib.redirect_stderr(io.StringIO()):
   a.cmd_settings(["current", "--ctx", "8192", "--json"])
 check("settings --json stays one JSON document while it restarts the model", json.loads(json_out.getvalue())["applied"] is True, json_out.getvalue())
+fleet_out = io.StringIO()
+with patch.object(a, "load_catalog"), patch.object(a, "machine_profile", return_value=profile), \
+     patch.object(a, "fleet_spec", return_value={"id": "custom", "name": "Custom"}), patch.object(a, "write_atomic"), \
+     patch.object(a, "Lock", return_value=contextlib.nullcontext()), \
+     patch.object(a, "fleet_start", side_effect=lambda *args: (a.say("Starting lead on GPU 0"), {"name": "Custom", "members": []})[1]), \
+     contextlib.redirect_stdout(fleet_out), contextlib.redirect_stderr(io.StringIO()):
+  a.cmd_fleet(["start", "--spec", "{}", "--yes", "--json"])
+check("fleet start --json stays one JSON document while it starts the members", json.loads(fleet_out.getvalue())["name"] == "Custom", fleet_out.getvalue())
 # The download is sized by refresh, which asks the registry and Hugging Face, and shown once it has:
 # the new image's layers the current one lacks, and the weights not in the store.
 newer = dict(runtime, image=runtime["image"].replace("a" * 64, "b" * 64))

@@ -808,8 +808,11 @@ def model_gpu(profile, manifest):
   gpu = choose_gpu(profile, manifest.get("gpu")) if manifest.get("gpu") else choose_gpu(profile)
   placed = manifest.get("placement")
   pool = card_pool(profile, gpu) if placed and discrete_gpu(gpu) else None
-  for candidate in ([pool] + pool["cards"]) if pool else []:
-    if [card_id(card) for card in gpu_cards(candidate)] == placed:
+  # Any of the pool's cards, or any smaller pool of them: a model can split over a pair of
+  # the three cards when its runtime can't drive the third.
+  members = {card_id(card) for card in pool["cards"]} if pool else set()
+  for candidate in profile["gpus"] if pool else []:
+    if {card_id(card) for card in gpu_cards(candidate)} <= members and [card_id(card) for card in gpu_cards(candidate)] == placed:
       return candidate
   return gpu
 
@@ -7242,10 +7245,12 @@ def fleet_plan(catalog, profile, preset, probe=True):
     # One placed again is charged its estimate below, so it gives back at least that.
     if rid in staying:
       used = max(used, manifest["variant"]["peak_gpu_gib"])
-    for card_key in manifest.get("placement") or []:
+    # Placement is kept for discrete cards; a unified GPU's model is on the GPU it was set up for.
+    keys = manifest.get("placement") or [card_id(card) for card in gpu_cards(model_gpu(profile, manifest))]
+    for card_key in keys:
       if card_key in room:
-        room[card_key]["free_gib"] += used / len(manifest["placement"])
-        room[card_key]["room_gib"] += used / len(manifest["placement"])
+        room[card_key]["free_gib"] += used / len(keys)
+        room[card_key]["room_gib"] += used / len(keys)
   for entry in room.values():
     over = entry["free_gib"] - entry["card"]["memory_gib"]
     if over > 0:
@@ -7425,7 +7430,8 @@ def cmd_fleet(argv):
     return 0
   if args.spec:
     write_atomic(custom_fleet_path(), json.dumps(preset, indent=2) + "\n")
-  with Lock():
+  # Under --json, what it says on the way goes to stderr, so stdout is one JSON document.
+  with Lock(), contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout):
     fleet = fleet_start(catalog, profile, preset)
   if args.json:
     print(json.dumps(fleet, indent=2))
