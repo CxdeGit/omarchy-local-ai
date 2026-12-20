@@ -118,12 +118,13 @@ sv = ["kb-whisper-small-sv-cuda-voice"]
 zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
-# A 64 GB XPS 16 capped to 41.42–41.48 GiB ran both Qwen4 IQ3_S and Inkling 2 Mini Q4_K_XL at 128K.
+# Muse Glimmer 1.5 peaks at 24 GiB here with its full 262K window, and leads for the reasons given at 64 GB. A 64 GB
+# XPS 16 capped to 41.42–41.48 GiB ran both Qwen4 IQ3_S and Inkling 2 Mini Q4_K_XL at 128K.
 # With Qwen4 at 64K, 40 Voice replays reached a median first clause in 0.74 s.
 [[class]]
 gpu = "nvidia-gb10"
 ram_class = 48
-recipes = ["qwen4-35b-a3b-compact-llamacpp-cuda-arm64", "inkling-2-mini-q4-llamacpp-cuda-arm64"]
+recipes = ["muse-glimmer-1.5-30b-basalt-cuda", "qwen4-35b-a3b-compact-llamacpp-cuda-arm64", "inkling-2-mini-q4-llamacpp-cuda-arm64"]
 voice_brains = ["qwen4-35b-a3b-compact-llamacpp-cuda-arm64", "inkling-2-mini-iq3s-llamacpp-cuda-arm64"]
 images = ["flux2-klein-4b-sdcpp-cuda", "z-image-turbo-sdcpp-cuda"]
 videos = ["minimax-h3-sdcpp-cuda-bounded"]
@@ -131,16 +132,15 @@ music = ["ace-step-1.5-turbo-acestep-cuda"]
 [class.voice]
 da = ["edda-supertonic-voice-gb10"]
 
-# Inkling 2 Mini leads at 64 GB and fits in 41 GiB with one stream; Qwen4 35B-A3B follows in 36 GiB with the
-# full 262K window. In a blind-judged run of Omarchy's theme, plugin, app and game make tasks on an RTX 5090
-# Laptop, Qwen4 averaged 7.5 of 10 to Inkling 2 Mini's 6.6, a lead that is all one game Inkling left unbuilt:
-# without it they tie.
+# On the 64 GB XPS 16's coding evals Muse Glimmer 1.5 scored 87.1 at 7.0 minutes a build, with none out of time, and takes
+# 24 GiB. Qwen4 on Basalt scored 86.6 at 10.3 minutes, with one out of time, in 42 GiB; on llama.cpp it scored 87.8, within
+# noise of both, at 19.5 minutes. Inkling 2 Mini follows in 41 GiB with one stream.
 # All four CUDA image, video and music models fit comfortably at 64 GB too (MiniMax H3 leaves 9.5 GiB free).
 # Nemotron 3.5 Bolt, which scored 4.4 in an earlier run, is retired.
 [[class]]
 gpu = "nvidia-gb10"
 ram_class = 64
-recipes = ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"]
+recipes = ["muse-glimmer-1.5-30b-basalt-cuda", "qwen4-35b-a3b-basalt-cuda", "inkling-2-mini-tensorfold"]
 # On a 64 GB N1x, Inkling scored 92.16 against Qwen4's 89.50, with a paired lead
 # of 1.06 to 4.29 points at 90% confidence. Qwen4 speaks its first clause in 0.75 s.
 voice_brains = ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"]

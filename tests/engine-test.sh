@@ -268,7 +268,7 @@ spark_48 = dict(entry, gpu="nvidia-gb10", ram_class=48, recipes=["spark"])
 check("best accepts the 48 GB RTX Spark class", not a.validate_best({"class": [spark_48]}, {"spark": spark}))
 bounded_spark_catalog = a.load_catalog()
 spark_48_picks = {
-    "recipes": "qwen4-35b-a3b-compact-llamacpp-cuda-arm64",
+    "recipes": "muse-glimmer-1.5-30b-basalt-cuda",
     "voice_brains": "qwen4-35b-a3b-compact-llamacpp-cuda-arm64",
     "images": "flux2-klein-4b-sdcpp-cuda",
     "videos": "minimax-h3-sdcpp-cuda-bounded",
@@ -294,7 +294,7 @@ with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus",
       check(f"{spark_platform} retains the GPU Danish voice at {spark_profile['ram_class']} GB",
             a.resolve_best(bounded_spark_catalog, spark_profile, field="voice", language="da")[0] == "edda-supertonic-voice-gb10")
     check(f"{spark_platform} retains the 64 GB text and video picks at 57.52 GiB visible",
-          stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "inkling-2-mini-tensorfold"
+          stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "muse-glimmer-1.5-30b-basalt-cuda"
           and a.resolve_best(bounded_spark_catalog, stock_spark, field="videos")[0] == "minimax-h3-sdcpp-cuda")
     voice_pick, voice_variant, _, _ = a.resolve_best(bounded_spark_catalog, stock_spark, field="voice_brains")
     check(f"{spark_platform} selects the 262K 41 GiB Inkling Voice preset at 57.52 GiB visible",
