@@ -1,5 +1,5 @@
 name = "Qwen4 35B-A3B (CPU expert offload)"
-runtime = "llamacpp-cuda-x86-b13523"
+runtime = "llamacpp-cuda-x86-keyfile"
 vendor = "qwen"
 architecture = "moe"
 input = ["text", "image"]
@@ -22,7 +22,7 @@ files = [
 model = "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 
 # On the RTX 4090, eight expert layers on the CPU leave 3.7 GiB for the desktop at 128K. With 24 there, it read a long
-# prompt at 956 tok/s instead of 3,574. 16 GiB cards use the smaller window and keep 24.
+# prompt at 956 tok/s instead of 3,039. 16 GiB cards use the smaller window and keep 24.
 [[variant]]
 ctx = 131072
 peak_ram_gib = 18

@@ -1,6 +1,6 @@
 recipe = "qwen4-35b-a3b-llamacpp-cuda-offload"
 measured_at = "2026-12-20"
-image = "ghcr.io/omacom/omarchy-local-ai/llamacpp-cuda-x86@sha256:ca48c7209ab00d47a4efe3cb1a307e5d0a405e0cae0d94d275fe5778221815fe"
+image = "ghcr.io/omacom/omarchy-local-ai/llamacpp-cuda-x86@sha256:ce7af30306e78613a5c90aa409737e7bc3c94b0b0442af05b2954236ae8a47c7"
 ctx = 131072
 load_seconds = 14.0
 fileset = "76878da2ac8c7e26"
@@ -17,34 +17,34 @@ cpu = "AMD Ryzen 9 7950X 16-Core Processor"
 gpu_driver = "620.85.02"
 
 [memory]
-observed_at_load_gib = 0.8
-min_available_during_bench_gib = 56.8
+observed_at_load_gib = 0.4
+min_available_during_bench_gib = 56.6
 total_gib = 62.4
-peak_gpu_gib = 19.9
+peak_gpu_gib = 20.3
 
 [short]
 prompt_tokens = 52
-completion_tokens = 42
+completion_tokens = 289
 ttft_s = 0.17
-prefill_tok_s = 308.1
-decode_tok_s = 143.8
-total_s = 0.45
+prefill_tok_s = 304.2
+decode_tok_s = 145.4
+total_s = 2.15
 
 [long]
 prompt_tokens = 31716
 completion_tokens = 512
-ttft_s = 10.03
-prefill_tok_s = 3163.7
-decode_tok_s = 132.7
-total_s = 13.88
+ttft_s = 10.44
+prefill_tok_s = 3038.6
+decode_tok_s = 166.0
+total_s = 13.52
 
 [edit]
 prompt_tokens = 2317
 completion_tokens = 512
-ttft_s = 0.96
-prefill_tok_s = 2411.1
-decode_tok_s = 600.7
-total_s = 1.81
+ttft_s = 0.99
+prefill_tok_s = 2348.4
+decode_tok_s = 605.1
+total_s = 1.83
 
 [[artifacts]]
 repo = "unsloth/Qwen4-35B-A3B-GGUF"
