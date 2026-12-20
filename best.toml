@@ -13,15 +13,15 @@
 # The maintainer heard the 13 wave 1 spoken defaults on 2026-12-15 and selected Danish
 # Supertonic F1 by ear on 2026-12-14. The speech records carry the listening notes.
 
-# On 32 GB Strix Halo, Inkling 2 Mini's GSQ-RCO IQ3_S build fits in the ~23 GiB left beside
-# the desktop (131K context via Vulkan RADV), alongside pictures and songs. Qwen4's IQ4_XS
-# build follows at 64K. A lazy Engram table, Q8 projector and draft-free server fit the 32 GB
-# model budget measured on a bounded 64 GB Framework Desktop.
-# Bigger Strix Halo classes inherit the image and music picks and switch text to Gufo.
+# On 32 GB Strix Halo Muse Glimmer 1.5 runs at 128K in 21.8 GiB, and scored 85.8 on the coding evals at 10.8 minutes a
+# build, with one out of time. Inkling 2 Mini's GSQ-RCO IQ3_S build (131K via Vulkan RADV) scored 83.0 at 20.4, with
+# five, and Qwen4's IQ4_XS build at 64K 80.5 at 21.7, with nine. Voice keeps Inkling and Qwen4.
+# Bigger Strix Halo classes inherit the image and music picks.
 [[class]]
 gpu = "amd-strix-halo"
 ram_class = 32
-recipes = ["inkling-2-mini-llamacpp", "qwen4-35b-a3b-iq4-llamacpp"]
+recipes = ["muse-glimmer-1.5-30b-llamacpp", "inkling-2-mini-llamacpp", "qwen4-35b-a3b-iq4-llamacpp"]
+voice_brains = ["inkling-2-mini-llamacpp", "qwen4-35b-a3b-iq4-llamacpp"]
 images = ["flux2-klein-4b-sdcpp", "z-image-turbo-sdcpp"]
 music = ["ace-step-1.5-turbo-acestep"]
 
