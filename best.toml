@@ -163,14 +163,15 @@ ram_class = 128
 recipes = ["deepseek-v4.1-flash-tensorfold-pair", "glm-5.3-flash-tensorfold-pair"]
 
 # On an Arc B390 a mixture-of-experts model is the sweet spot (a dense 27B runs at 5 tok/s).
-# Inkling 2 Mini leads on agentic coding and vision
-# and ISTA-DASLab's GSQ-RCO IQ3_S build fits in 32 GB (~18 GiB at load, 131K context), alongside image
-# and music generation via Vulkan. Bigger Arc B390 classes inherit the text, image and music picks.
+# Muse Glimmer 1.5 at 64K leads on agentic coding: 81.9 over both judges, 20.6 minutes a build and 6 of 16
+# builds out of time, against 70.2, 24.0 minutes and 11 for Inkling 2 Mini, whose GSQ-RCO IQ3_S build stays
+# next for its 131K window, and 70.2, 23.8 minutes and 10 for Qwen4 IQ3_S. Image and music generation run
+# via Vulkan beside it. Bigger Arc B390 classes inherit the text, image and music picks.
 # Qwen3.6 35B-A3B is retired.
 [[class]]
 gpu = "intel-arc-b390"
 ram_class = 32
-recipes = ["inkling-2-mini-llamacpp"]
+recipes = ["muse-glimmer-1.5-30b-64k-llamacpp-arc", "inkling-2-mini-llamacpp"]
 # Inkling's paired 64K Voice lead was 0.60 points with a 90% interval of -1.16 to 2.45.
 # Qwen4 reached the first clause in 1.99 s against Inkling's 10.84 s.
 voice_brains = ["qwen4-35b-a3b-iq3s-64k-llamacpp-arc", "inkling-2-mini-iq3s-64k-llamacpp-arc"]
@@ -181,7 +182,7 @@ music = ["ace-step-1.5-turbo-acestep"]
 [[class]]
 gpu = "intel-arc-b390"
 ram_class = 128
-recipes = ["inkling-2-mini-llamacpp"]
+recipes = ["muse-glimmer-1.5-30b-64k-llamacpp-arc", "inkling-2-mini-llamacpp"]
 voice_brains = []
 
 # On an Arc 140V (Lunar Lake, Core Ultra 200V, PCI 0x64a0), Inkling 2 Mini's GSQ-RCO IQ3_S build

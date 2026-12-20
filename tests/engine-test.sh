@@ -3013,8 +3013,13 @@ with patch.object(a.platform, "machine", return_value="x86_64"):
         "inkling-2-mini-llamacpp" in arc_picker and arc_voice_ids[1] not in arc_picker)
   larger_arc_gpu = dict(arc_voice_gpu, memory_gib=96, max_memory_gib=96)
   larger_arc_profile = dict(arc_voice_profile, ram_gib=128, ram_class=128, gpus=[larger_arc_gpu])
-  check("128 GB Arc B390 keeps the existing Inkling text recommendation",
-        a.match_class(offload_catalog.best, larger_arc_profile, larger_arc_gpu)["recipes"] == ["inkling-2-mini-llamacpp"]
+  arc_text_pick, arc_text_variant, _, _ = a.resolve_best(offload_catalog, arc_voice_profile)
+  check("32 GB Arc B390 leads text with Glimmer at 64K",
+        arc_text_pick == "muse-glimmer-1.5-30b-64k-llamacpp-arc" and arc_text_variant["ctx"] == 65536,
+        repr((arc_text_pick, arc_text_variant)))
+  check("128 GB Arc B390 leads text with Glimmer, then Inkling",
+        a.match_class(offload_catalog.best, larger_arc_profile, larger_arc_gpu)["recipes"]
+        == ["muse-glimmer-1.5-30b-64k-llamacpp-arc", "inkling-2-mini-llamacpp"]
         and a.voice_brain_recommendations(offload_catalog, larger_arc_profile) == [])
   arc_listing = {row["id"]: row for row in a.recipe_listing(offload_catalog, larger_arc_profile) if row["available"]}
   long_arc_qwen = "qwen4-35b-a3b-llamacpp"
