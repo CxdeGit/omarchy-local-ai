@@ -405,6 +405,8 @@ with patch.object(a, "TTM_PAGES_LIMIT", str(drm / "pages-limit")):
   check("the kernel's page limit caps what an Intel GPU addresses", a.intel_gpus(64, str(drm))[0]["memory_gib"] == 32)
 with patch.object(a, "meminfo", return_value={"MemAvailable": 20 * 2**30, "GPUReclaim": 28 * 2**30, "GPUActive": 2 * 2**30}):
   check("memory a GPU driver pooled counts as free, and what it holds as used", a.free_memory(arc[0]) == (48, 46))
+with patch.object(a, "meminfo", return_value={"MemTotal": 32 * 2**30, "MemAvailable": 19 * 2**30, "MemFree": 5 * 2**30, "GPUReclaim": 129 * 2**30}):
+  check("a GPU pool larger than RAM counts as no more than the RAM it could be", a.free_memory(arc[0]) == (32, 48))
 (drm / "devices" / "0000:00:02.0" / "device").write_text("0x64a0\n")
 with patch.object(a, "TTM_PAGES_LIMIT", str(drm / "no-limit")):
   arc140v = a.intel_gpus(32, str(drm))
