@@ -163,7 +163,7 @@ ram_class = 128
 recipes = ["deepseek-v4.1-flash-tensorfold-pair", "glm-5.3-flash-tensorfold-pair"]
 
 # On an Arc B390 a mixture-of-experts model is the sweet spot (a dense 27B runs at 5 tok/s).
-# Muse Glimmer 1.5 at 64K leads on agentic coding: 81.9 over both judges, 20.6 minutes a build and 6 of 16
+# Muse Glimmer 1.5 at 64K leads on agentic coding: 82.4 over both judges, 20.6 minutes a build and 6 of 16
 # builds out of time, against 70.2, 24.0 minutes and 11 for Inkling 2 Mini, whose GSQ-RCO IQ3_S build stays
 # next for its 131K window, and 70.2, 23.8 minutes and 10 for Qwen4 IQ3_S. Image and music generation run
 # via Vulkan beside it. Bigger Arc B390 classes inherit the text, image and music picks.
@@ -261,7 +261,7 @@ voice_brains = ["qwen4-35b-a3b-rtx5070l"]
 [[class]]
 gpu = "nvidia-rtx4090"
 vram_class = 24
-# On the coding evals Muse Glimmer 1.5 scored 87.3 at 4.5 minutes a build, Qwen4 85.7 at 13.8 and Inkling 85.1 at 9.2.
+# On the coding evals Muse Glimmer 1.5 scored 87.2 at 4.5 minutes a build, Qwen4 85.7 at 13.8 and Inkling 85.3 at 9.2.
 recipes = ["muse-glimmer-1.5-30b-llamacpp-cuda-x86", "inkling-2-mini-llamacpp-cuda-offload"]
 # At 64K on the same 4090, Inkling scored 89.64 and capped Qwen4 scored 86.59 over three Voice repetitions.
 # Inkling's paired lead was 0.88 to 5.47 points at 90% confidence. Both fit beside the desktop.
