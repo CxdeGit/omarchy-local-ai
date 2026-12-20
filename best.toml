@@ -230,21 +230,15 @@ vram_class = 12
 images = ["flux2-klein-4b-sdcpp", "z-image-turbo-sdcpp"]
 music = ["ace-step-1.5-turbo-acestep"]
 
-# On an RTX 5090 Laptop (24 GB VRAM, hybrid display on iGPU leaving ~23.5 GiB free), Qwen4 35B-A3B leads on
-# Basalt: NVFP4 experts and a DFlash 2 drafter decode at 380 tok/s on a short prompt and 313 tok/s on a 32K one,
-# with the full 262K window, where llama.cpp manages 180 and 166 in a 96K window (it stays ahead on code edits,
-# 946 to 691, by copying from the prompt). Basalt's answers match llama.cpp's within noise (GSM8K 243 to 245 of
-# 250, HumanEval 157 to 158 of 164, and two blind judges scored Omarchy's make tasks a tie). On llama.cpp Qwen4
-# outscored Inkling 2 Mini there, 7.5 to 6.6, though only by one game Inkling left unbuilt. Basalt holds ~33 GiB
-# of host RAM, about half of it the experts that don't fit on the card, so it needs 48 GB; below that Inkling 2
-# Mini UD-Q4_K_XL + BF16 vision + DFlash2, which needs only 4 GiB, runs fully on GPU at 131K context via CUDA
-# (~23.1 GiB peak VRAM, 113 tok/s short decode, 96 tok/s long decode at 38.6K tokens). Both sit beside CUDA
-# image (FLUX.2 Klein 4B, Z-Image Turbo), video (MiniMax H3 Q4_K_M up to 5 s clips) and music (ACE-Step 1.5
-# Turbo) models.
+# The 24 GB RTX 5090 Laptop runs all three text models on Basalt, with their full 262K windows. Glimmer and Inkling leave a 32 GB
+# machine most of its RAM; Qwen4 keeps 18 GiB of experts there. They sit beside CUDA image (FLUX.2 Klein 4B, Z-Image
+# Turbo), video (MiniMax H3 Q4_K_M up to 5 s clips) and music (ACE-Step 1.5 Turbo) models.
 [[class]]
 gpu = "nvidia-rtx5090-laptop"
 vram_class = 24
-recipes = ["qwen4-35b-a3b-basalt-cuda-x86", "inkling-2-mini-llamacpp-cuda"]
+# Over 90 runs each on the coding evals Muse Glimmer 1.5 scored 88.3 at 4.0 minutes a build and Qwen4 87.2 at 5.4, and
+# Glimmer takes 3 GiB of RAM where Qwen4 takes 18.
+recipes = ["muse-glimmer-1.5-30b-basalt-cuda-x86", "qwen4-35b-a3b-basalt-cuda-x86", "inkling-2-mini-basalt-cuda-x86"]
 # The Basalt voice scores overlap. Qwen4's first clause took 0.35 s against Inkling's 1.19 s.
 voice_brains = ["qwen4-35b-a3b-basalt-cuda-x86", "inkling-2-mini-basalt-cuda-x86"]
 images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
