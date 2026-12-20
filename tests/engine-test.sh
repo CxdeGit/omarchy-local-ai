@@ -751,6 +751,91 @@ check("device_lines binds the selected discrete NVIDIA card by UUID and keeps al
       and a.device_lines(cdi_rt, nv_cards[1]) == ["AddDevice=nvidia.com/gpu=GPU-2222"]
       and a.device_lines(cdi_rt, {"vendor": "nvidia", "family": "nvidia-gb10", "unified": True}) == ["AddDevice=nvidia.com/gpu=all"])
 
+# Two discrete cards of one family run split runtimes as one combined GPU.
+rx_a = {"vendor": "amd", "family": "amd-gfx1201", "render_node": "/dev/dri/renderD128", "unified": False, "vram_gib": 15.92,
+        "memory_gib": 15.92, "max_memory_gib": 15.92, "vram_class": 16, "sysfs": "/sys/rx-a", "pdev": "0000:0c:00.0"}
+rx_b = dict(rx_a, render_node="/dev/dri/renderD129", sysfs="/sys/rx-b", pdev="0000:0f:00.0")
+with patch.object(a, "platform_name", return_value="x86"), patch.object(a, "amd_gpus", return_value=[dict(rx_a), dict(rx_b)]), \
+     patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "nvidia_gpus", return_value=[]), \
+     patch.object(a, "meminfo", return_value={"MemTotal": 32 * 2**30}):
+  rx_profile = a.machine_profile()
+rx_pair = rx_profile["gpus"][-1]
+check("two discrete AMD cards of one family add a combined GPU with their VRAM summed",
+      [g["family"] for g in rx_profile["gpus"]] == ["amd-gfx1201", "amd-gfx1201", "amd-gfx1201-x2"]
+      and rx_pair["memory_gib"] == 31.84 and rx_pair["vram_class"] == 32 and len(rx_pair["cards"]) == 2, str(rx_pair))
+check("a combined GPU is only for discrete cards", a.combined_gpus([rx_a, dict(rx_b, unified=True)]) == [])
+split_rt = {"gpus": ["amd", "intel"], "split_cards": True}
+check("only a split_cards runtime runs on a combined GPU",
+      a.runtime_supports(split_rt, rx_pair) and not a.runtime_supports({"gpus": ["amd"]}, rx_pair)
+      and a.runtime_supports({"gpus": ["amd"]}, rx_a))
+rx_small = {"variant": [{"peak_ram_gib": 4, "peak_gpu_gib": 12}]}
+rx_big = {"variant": [{"peak_ram_gib": 4, "peak_gpu_gib": 27}]}
+check("a model that fits one card stays on it, and one that needs both gets the combined GPU",
+      a.recipe_gpu(rx_profile, rx_small, runtime=split_rt) is rx_profile["gpus"][0]
+      and a.recipe_gpu(rx_profile, rx_big, runtime=split_rt) is rx_pair
+      and a.compatibility(SimpleNamespace(recipes={"big": dict(rx_big, runtime="plain")}, runtimes={"plain": {"gpus": ["amd"]}}),
+                          "big", rx_profile, a.recipe_gpu(rx_profile, rx_big, runtime={"gpus": ["amd"]}))[0] is None)
+check("an explicit family picks one card, and the combined family picks both",
+      a.choose_gpu(rx_profile, "amd-gfx1201") in rx_profile["gpus"][:2] and a.choose_gpu(rx_profile, "amd-gfx1201-x2") is rx_pair)
+check("device_lines gives a combined GPU's container every card",
+      a.device_lines({"run": {"devices": ["render"]}}, rx_pair) == ["AddDevice=/dev/dri/renderD128", "AddDevice=/dev/dri/renderD129"]
+      and a.device_lines({"run": {"devices": ["render"]}}, rx_a) == ["AddDevice=/dev/dri/renderD128"])
+rx_used = {"/sys/rx-a/mem_info_vram_used": str(2 * 2**30), "/sys/rx-b/mem_info_vram_used": str(5 * 2**30)}
+with patch.object(a, "_read", side_effect=lambda path, default="": rx_used.get(path, default)), \
+     patch.object(a, "meminfo", return_value={"MemAvailable": 20 * 2**30}):
+  rx_free = a.free_memory(rx_pair)
+check("free memory on a combined GPU sums each card's free VRAM", rx_free[0] == 20.0 and round(rx_free[1], 2) == 24.84, str(rx_free))
+with patch.object(a, "drm_held_vram_bytes", side_effect=lambda cgroup, pdev: {"0000:0c:00.0": 3, "0000:0f:00.0": 4}[pdev]):
+  check("VRAM held on a combined GPU counts every card", a.gpu_held_vram_bytes("/unit", rx_pair) == 7)
+split_errors = a.validate_runtime("split", dict(runtime, split_cards="yes")) + a.validate_runtime("split", dict(runtime, split_cards=True, gpus=["cpu"], run={}))
+check("validate_runtime requires split_cards to be a boolean on a GPU runtime",
+      any("split_cards: must be true or false" in e for e in split_errors)
+      and any("split_cards: only applies to runtimes using render or cdi-nvidia devices" in e for e in split_errors)
+      and not any("split_cards" in e for e in a.validate_runtime("split", dict(runtime, split_cards=True, gpus=["nvidia-discrete"], run={"devices": ["cdi-nvidia"]})))
+      , str(split_errors))
+
+# Discrete NVIDIA and Intel cards combine the same way.
+nv_4090s = [dict(nv_cards[1]), dict(nv_cards[1], nvidia_index="3", nvidia_uuid="GPU-4444")]
+with patch.object(a, "platform_name", return_value="x86"), patch.object(a, "amd_gpus", return_value=[]), \
+     patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "nvidia_gpus", return_value=nv_4090s), \
+     patch.object(a, "meminfo", return_value={"MemTotal": 64 * 2**30}):
+  nv_pair = a.machine_profile()["gpus"][-1]
+check("two discrete NVIDIA cards of one family add a combined GPU that binds both by UUID",
+      nv_pair["family"] == "nvidia-rtx4090-x2" and nv_pair["memory_gib"] == 48.0 and nv_pair["vram_class"] == 48
+      and a.device_lines(cdi_rt, nv_pair) == ["AddDevice=nvidia.com/gpu=GPU-2222", "AddDevice=nvidia.com/gpu=GPU-4444"]
+      and a.runtime_supports(dict(runtime, gpus=["nvidia-discrete"], compute_caps=["8.9"], split_cards=True), nv_pair)
+      and not a.runtime_supports(dict(runtime, gpus=["nvidia-discrete"], compute_caps=["8.9"]), nv_pair), str(nv_pair))
+with patch.object(a, "_nvidia_smi", side_effect=lambda query, device=None: {"GPU-2222": ["10240"], "GPU-4444": ["4096"]}[device]), \
+     patch.object(a, "meminfo", return_value={"MemAvailable": 30 * 2**30}):
+  check("free memory on a combined NVIDIA GPU sums each card's free VRAM", a.free_memory(nv_pair) == (30.0, 14.0))
+b580 = {"vendor": "intel", "family": "intel-arc-b580", "render_node": "/dev/dri/renderD129", "unified": False, "vram_gib": 11.88,
+        "memory_gib": 11.88, "max_memory_gib": 11.88, "vram_class": 12, "pdev": "0000:03:00.0", "sysfs": ""}
+arc_pair = a.combined_gpus([b580, dict(b580, render_node="/dev/dri/renderD130", pdev="0000:04:00.0")])
+check("two discrete Intel Arc cards of one family add a combined GPU on both render nodes",
+      len(arc_pair) == 1 and arc_pair[0]["family"] == "intel-arc-b580-x2" and arc_pair[0]["vram_class"] == 24
+      and a.device_lines({"run": {"devices": ["render"]}}, arc_pair[0]) == ["AddDevice=/dev/dri/renderD129", "AddDevice=/dev/dri/renderD130"])
+
+# Cards of different families pool when one image drives them all: Vulkan for AMD and Intel, CUDA for NVIDIA.
+xtx = dict(rx_a, family="amd-gfx1100", render_node="/dev/dri/renderD130", vram_gib=23.98, memory_gib=23.98, pdev="0000:10:00.0")
+mixed_amd = a.combined_gpus([rx_a, rx_b, xtx])
+check("mixed AMD families pool into one GPU named for each family and count",
+      len(mixed_amd) == 1 and mixed_amd[0]["family"] == "amd-gfx1100+amd-gfx1201-x2"
+      and mixed_amd[0]["memory_gib"] == 55.82 and len(mixed_amd[0]["cards"]) == 3, str(mixed_amd))
+amd_intel = a.combined_gpus([rx_a, b580])
+check("AMD and Intel cards pool for a Vulkan runtime that runs on both, and not for one that runs on AMD alone",
+      len(amd_intel) == 1 and amd_intel[0]["family"] == "amd-gfx1201+intel-arc-b580"
+      and a.runtime_supports({"gpus": ["amd", "intel"], "split_cards": True}, amd_intel[0])
+      and not a.runtime_supports({"gpus": ["amd"], "split_cards": True}, amd_intel[0]))
+nv_mixed = a.combined_gpus([nv_cards[1], nv_cards[2]])
+nv_split = dict(runtime, gpus=["nvidia-discrete"], split_cards=True)
+check("NVIDIA cards of different families pool when the runtime's kernels cover every card",
+      len(nv_mixed) == 1 and nv_mixed[0]["family"] == "nvidia-rtx4090+nvidia-rtx5090" and nv_mixed[0]["memory_gib"] == 55.84
+      and a.runtime_supports(dict(nv_split, compute_caps=["8.9", "12.0+"]), nv_mixed[0])
+      and not a.runtime_supports(dict(nv_split, compute_caps=["8.9"]), nv_mixed[0]), str(nv_mixed))
+check("NVIDIA cards never pool with AMD or Intel ones",
+      [g["family"] for g in a.combined_gpus([rx_a, nv_cards[1], nv_cards[2]])] == ["nvidia-rtx4090+nvidia-rtx5090"]
+      and a.combined_gpus([rx_a, nv_cards[1]]) == [])
+
 # Discrete vram_class matching, measurement lookup and validation.
 vram_entry = {"gpu": "nvidia-rtx4090", "vram_class": 24, "recipes": ["dgpu-model"]}
 vram_recipe = dict(recipe, runtime="cuda", hardware=[{"gpu": "nvidia-rtx4090", "measured": "gb10.toml"}])

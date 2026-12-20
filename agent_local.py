@@ -248,6 +248,9 @@ MAX_SHM_GIB = 16
 # A machine joined to another of its kind by a direct ConnectX-7 cable runs recipes across both
 # as one GPU family of its own, with each machine's memory as the per-node figure.
 PAIR_FAMILIES = {"nvidia-gb10": "nvidia-gb10-pair"}
+# Several discrete cards in this machine run a recipe across all of them as one GPU of its own,
+# with their VRAM summed, when its runtime splits a model's layers over every card it is given
+# (split_cards) and runs on each of them.
 # The link's NCCL settings, which the engine finds on each machine at every start.
 PAIR_NCCL = ("NCCL_SOCKET_IFNAME", "NCCL_IB_HCA", "NCCL_IB_GID_INDEX")
 
@@ -616,6 +619,33 @@ def discrete_gpu(gpu):
   return gpu.get("vendor") in ("nvidia", "amd", "intel") and not gpu.get("unified", True)
 
 
+def gpu_cards(gpu):
+  """The cards behind a GPU entry: each card of a combined one, else the GPU itself."""
+  return gpu.get("cards") or [gpu]
+
+
+def combined_gpus(gpus):
+  """One combined GPU of all the discrete cards one image can drive together, their VRAM summed:
+  AMD and Intel cards through Vulkan on their render nodes, NVIDIA cards through CUDA. It is
+  named for its families, each with its count: amd-gfx1201-x2, amd-gfx1100+amd-gfx1201."""
+  pools = {}
+  for gpu in gpus:
+    if discrete_gpu(gpu):
+      pools.setdefault(gpu["vendor"] == "nvidia", []).append(gpu)
+  combined = []
+  for cards in pools.values():
+    if len(cards) < 2:
+      continue
+    counts = {}
+    for card in cards:
+      counts[card["family"]] = counts.get(card["family"], 0) + 1
+    family = "+".join(name if count == 1 else f"{name}-x{count}" for name, count in sorted(counts.items()))
+    vram = round(sum(card["vram_gib"] for card in cards), 2)
+    combined.append(dict(cards[0], family=family, cards=cards, vram_gib=vram,
+                         memory_gib=vram, max_memory_gib=vram, vram_class=vram_class(vram)))
+  return combined
+
+
 def discrete_variant(variant):
   """A variant sized for a discrete GPU: on unified memory the GPU's share is RAM, so a variant
   for it holds peak_ram_gib >= peak_gpu_gib, and one that needs less RAM than GPU memory can
@@ -744,6 +774,7 @@ def machine_profile():
     gpus.append({"vendor": "nvidia", "family": NVIDIA_UNIFIED_FAMILIES[platform], "render_node": "", "vram_gib": 0, "gtt_gib": 0, "unified": True, "memory_gib": round(ram, 2), "sysfs": ""})
   else:
     gpus.extend(nvidia_gpus())
+  gpus.extend(combined_gpus(gpus))
   uma_vram = sum(_uma_vram_gib(gpu) for gpu in gpus)
   profile = {"platform": platform, "ram_gib": round(ram, 2),
              "ram_class": ram_class(ram + uma_vram, spark=platform in NVIDIA_UNIFIED_FAMILIES), "gpus": gpus}
@@ -777,8 +808,9 @@ def choose_gpu(profile, family=None):
 def recipe_gpu(profile, recipe, family=None, runtime=None, ctx=None):
   """The GPU a recipe runs on here: the one named, else the best of this machine's GPUs its
   runtime runs on that fits a variant (a pair machine still runs single-node recipes on its own
-  GPU, a CPU runtime runs on CPU even without a supported GPU, and when none fits it falls back
-  to the highest-ranked matching GPU so the caller reports that shortfall)."""
+  GPU, a CPU runtime runs on CPU even without a supported GPU, a model that fits one card stays
+  off the other cards, and when none fits it falls back to the highest-ranked matching GPU so
+  the caller reports that shortfall)."""
   if family:
     return choose_gpu(profile, family)
   if runtime is not None:
@@ -800,7 +832,7 @@ def recipe_gpu(profile, recipe, family=None, runtime=None, ctx=None):
         except LocalError:
           pass
       if fitting:
-        return max(fitting, key=gpu_rank)
+        return max(fitting, key=lambda gpu: (-len(gpu_cards(gpu)), gpu_rank(gpu)))
     return max(matches, key=gpu_rank)
   return choose_gpu(profile)
 
@@ -1085,6 +1117,11 @@ def validate_runtime(rid, runtime, root=None):
       errors.append(f"{where}.compute_caps: only applies to NVIDIA runtimes using cdi-nvidia")
   if "arch" in runtime and runtime["arch"] not in ("x86_64", "aarch64"):
     errors.append(f"{where}.arch: must be x86_64 or aarch64")
+  if "split_cards" in runtime:
+    if not isinstance(runtime["split_cards"], bool):
+      errors.append(f"{where}.split_cards: must be true or false")
+    elif runtime["split_cards"] and not {"render", "cdi-nvidia"} & set(devices):
+      errors.append(f"{where}.split_cards: only applies to runtimes using render or cdi-nvidia devices")
   port = runtime.get("port")
   if not isinstance(port, int) or not 1 <= port <= 65535:
     errors.append(f"{where}.port: must be 1-65535")
@@ -1736,6 +1773,8 @@ def runtime_supports(runtime, gpu):
     return False
   if bool(runtime.get("pair")) != (gpu.get("nodes", 1) == 2):
     return False
+  if gpu.get("cards"):
+    return bool(runtime.get("split_cards")) and all(runtime_supports(runtime, card) for card in gpu["cards"])
   if runtime_is_cpu(runtime):
     return True
   if gpu["vendor"] == "cpu":
@@ -2805,12 +2844,13 @@ def device_lines(runtime, gpu):
   lines = []
   for device in runtime.get("run", {}).get("devices", []):
     if device == "render":
-      lines.append(f"AddDevice={gpu['render_node']}")
+      lines += [f"AddDevice={card['render_node']}" for card in gpu_cards(gpu)]
     elif device == "kfd":
       lines.append("AddDevice=/dev/kfd")
     elif device == "cdi-nvidia":
-      target = gpu.get("nvidia_uuid") or gpu.get("nvidia_index") or "all"
-      lines.append(f"AddDevice=nvidia.com/gpu={target}")
+      for card in gpu_cards(gpu):
+        target = card.get("nvidia_uuid") or card.get("nvidia_index") or "all"
+        lines.append(f"AddDevice=nvidia.com/gpu={target}")
     elif device == "infiniband":
       lines.append("AddDevice=/dev/infiniband")
   return lines
@@ -3599,6 +3639,9 @@ def _has_headroom(variant, available, gpu_free, uma_free=0.0):
 
 
 def free_memory(gpu):
+  if gpu.get("cards"):
+    frees = [free_memory(card) for card in gpu["cards"]]
+    return frees[0][0], sum(gpu_free for _, gpu_free in frees)
   mem = meminfo()
   # Pages a GPU driver has freed wait in its pool (GPUReclaim), which MemAvailable leaves out:
   # the kernel gives them back under pressure, and the next model loads into them.
@@ -5556,7 +5599,7 @@ def status_record(catalog, profile):
     primary_gpu = choose_gpu(profile)
     if discrete_gpu(primary_gpu) and primary_gpu.get("memory_gib", 0) > 0:
       _, vram_free = free_memory(primary_gpu)
-      vram_device = primary_gpu.get("nvidia_uuid") or primary_gpu.get("nvidia_index") or primary_gpu.get("pdev")
+      vram_device = None if primary_gpu.get("cards") else primary_gpu.get("nvidia_uuid") or primary_gpu.get("nvidia_index") or primary_gpu.get("pdev")
       vram_fields = {
         "vram_total_gib": round(primary_gpu["memory_gib"], 1),
         "vram_free_gib": round(vram_free, 1),
@@ -5727,6 +5770,8 @@ def drm_held_vram_bytes(cgroup, pdev, cgroup_root="/sys/fs/cgroup", proc="/proc"
 
 def gpu_held_vram_bytes(cgroup, gpu):
   """The VRAM one cgroup holds on a discrete GPU, from the driver of its vendor."""
+  if gpu.get("cards"):
+    return sum(gpu_held_vram_bytes(cgroup, card) for card in gpu["cards"])
   if gpu.get("vendor") in ("amd", "intel"):
     return drm_held_vram_bytes(cgroup, gpu.get("pdev", ""))
   return held_vram_bytes(cgroup, device=gpu.get("nvidia_uuid") or gpu.get("nvidia_index"))
