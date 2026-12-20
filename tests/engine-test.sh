@@ -3446,6 +3446,18 @@ with patch.object(a, "recipe_installed", side_effect=lambda rid: rid == "model-s
   on_big_installed = {row["id"]: row for row in a.recipe_listing(dedup_catalog, big_prof)}
 check("an already-installed fallback stays listed alongside the stronger build",
       on_big_installed["model-big"]["available"] and on_big_installed["model-small"]["available"], repr(on_big_installed))
+split_rt = dict(copy.deepcopy(runtime), gpus=["amd"], split_cards=True)
+split_catalog = SimpleNamespace(
+  root=str(repo),
+  recipes={"model-one": dict(copy.deepcopy(recipe), runtime="amd", variant=[{"ctx": 65536, "peak_ram_gib": 2, "peak_gpu_gib": 15}]),
+           "model-split": dict(copy.deepcopy(recipe), runtime="amd", variant=[{"ctx": 65536, "peak_ram_gib": 2, "peak_gpu_gib": 18}])},
+  runtimes={"amd": split_rt},
+  best={"class": []},
+)
+with patch.object(a, "recipe_installed", return_value=False), patch.object(a, "free_memory", side_effect=lambda card: (card["memory_gib"], card["memory_gib"])):
+  on_pair = {row["id"]: row for row in a.recipe_listing(split_catalog, rx_profile)}
+check("of two builds of a model, the one that runs on one card is offered over a bigger one split across two",
+      on_pair["model-one"]["available"] and not on_pair["model-split"]["available"], repr(on_pair))
 offload_catalog = a.load_catalog_dir(os.environ["ENGINE_ROOT"])
 offload_ids = {"inkling-2-mini-llamacpp-cuda-offload", "qwen4-35b-a3b-llamacpp-cuda-offload"}
 offload_gpu = {"vendor": "nvidia", "family": "nvidia-rtx4090", "unified": False,

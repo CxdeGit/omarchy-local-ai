@@ -2223,6 +2223,7 @@ def recipe_listing(catalog, profile, running=(), experimental=False, retired=Fal
       cls_rank,
       specific_gpu,
       bool(measured),
+      own is None or len(gpu_cards(own)) == 1,
       (variant.get("ctx") or 0) if variant else 0,
       variant_memory_gib(variant) or 0,
     )
@@ -2260,8 +2261,9 @@ def recipe_listing(catalog, profile, running=(), experimental=False, retired=Fal
     })
   # Only offer one build of each (kind, name) on a machine: keep the strongest fitting recipe
   # (non-hidden over experimental/retired, GPU over CPU, recommended over not, chip-specific
-  # runtime over vendor-wide, measured on this chip over unmeasured, then larger context and
-  # memory footprint) and hide the smaller/fallback builds unless already installed.
+  # runtime over vendor-wide, measured on this chip over unmeasured, on one card over split
+  # across several, then larger context and memory footprint) and hide the smaller/fallback
+  # builds unless already installed.
   winners = {}
   for row in rows:
     if not row["available"]:
