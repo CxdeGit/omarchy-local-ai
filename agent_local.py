@@ -579,11 +579,12 @@ def _nvidia_smi(query, device=None):
 
 def nvidia_gpus():
   gpus = []
-  for line in _nvidia_smi("index,name,memory.total,compute_cap,uuid"):
+  for line in _nvidia_smi("index,name,memory.total,compute_cap,uuid,pci.bus_id"):
     parts = [part.strip() for part in line.split(",")]
     if len(parts) < 5:
       continue
     index, name, total_mib, compute_cap, uuid = parts[:5]
+    bus = parts[5].lower()[-12:] if len(parts) > 5 else ""
     try:
       vram_gib = round(float(total_mib) / 1024, 2)
     except ValueError:
@@ -603,6 +604,7 @@ def nvidia_gpus():
       "compute_cap": compute_cap,
       "nvidia_index": index,
       "nvidia_uuid": uuid,
+      "pdev": bus,
       "sysfs": "",
     })
   return gpus
@@ -779,28 +781,25 @@ def pinned_card(profile, manifest):
   return next((card for card in (pool["cards"] if pool else []) if card_id(card) == pin), None)
 
 
-def drm_card_number(card):
-  """The N of the card's /dev/dri/cardN, which the kernel and GPU tools number it by; else None."""
-  device = card_device_dir(card)
-  if not device:
-    return None
-  try:
-    names = os.listdir(os.path.join(device, "drm"))
-  except OSError:
-    return None
-  numbers = [int(name[4:]) for name in names if re.fullmatch(r"card\d+", name)]
-  return min(numbers) if numbers else None
+def pci_address(card):
+  """The card's PCI address, as 0000:0c:00.0, which GPU tools (rocm-smi, nvidia-smi, Vulkan,
+  btop) number cards in the order of; else ""."""
+  for address in (os.path.basename(card_device_dir(card)), card.get("pdev") or ""):
+    if re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", address.lower()):
+      return address.lower()
+  return ""
 
 
 def gpu_numbers(profile, gpu):
-  """The numbers of the cards a GPU entry runs on: [1] for card1, [0, 1] for both. They're the
-  kernel's, as GPU tools show them, where every card has one; else this machine's GPUs counted
-  from 0 in the order they're found. Empty with only one GPU."""
+  """The numbers of the cards a GPU entry runs on: [1] for the second, [0, 1] for both. Counted
+  from 0 in PCI address order, as GPU tools number them (not the kernel's cardN, which can run the
+  other way), where every card has one; else in the order they're found. Empty with only one GPU."""
   singles = single_cards(profile)
   if len(singles) < 2:
     return []
-  drm = [drm_card_number(card) for card in singles]
-  numbers = {card_id(card): number for card, number in zip(singles, drm if None not in drm else range(len(singles)))}
+  addresses = [pci_address(card) for card in singles]
+  ordered = sorted(singles, key=lambda card: addresses[singles.index(card)]) if all(addresses) else singles
+  numbers = {card_id(card): number for number, card in enumerate(ordered)}
   return [numbers[card_id(card)] for card in gpu_cards(gpu) if card_id(card) in numbers]
 
 

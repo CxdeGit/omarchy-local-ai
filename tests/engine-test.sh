@@ -953,14 +953,15 @@ check("a model's GPUs are numbered in the order the machine's are found, and not
       a.gpu_numbers(rx_profile, rx_b) == [1] and a.gpu_numbers(rx_profile, rx_pair) == [0, 1]
       and a.gpu_numbers({"gpus": [rx_a]}, rx_a) == [])
 with tempfile.TemporaryDirectory() as sysfs:
-  for name, card in (("a", "card1"), ("b", "card0")):
+  for name, card in (("0000:0c:00.0", "card1"), ("0000:0f:00.0", "card0")):
     os.makedirs(os.path.join(sysfs, name, "drm", card))
     os.makedirs(os.path.join(sysfs, name, "power"))
-  drm_a, drm_b = dict(rx_a, sysfs=os.path.join(sysfs, "a")), dict(rx_b, sysfs=os.path.join(sysfs, "b"))
+  drm_a, drm_b = dict(rx_a, sysfs=os.path.join(sysfs, "0000:0c:00.0")), dict(rx_b, sysfs=os.path.join(sysfs, "0000:0f:00.0"))
   drm_profile = {"gpus": [drm_a, drm_b] + a.combined_gpus([drm_a, drm_b])}
-  check("with every card's DRM number known, a GPU is numbered as the kernel numbers it",
-        a.gpu_numbers(drm_profile, drm_a) == [1] and a.gpu_numbers(drm_profile, drm_b) == [0])
-  control = lambda name: os.path.join(sysfs, name, "power", "control")
+  check("with every card's PCI address known, GPUs are numbered in its order as GPU tools do, not by the kernel's cardN",
+        a.gpu_numbers(drm_profile, drm_a) == [0] and a.gpu_numbers(drm_profile, drm_b) == [1]
+        and a.gpu_numbers({"gpus": [drm_b, drm_a]}, drm_a) == [0])
+  control = lambda name: os.path.join(sysfs, {"a": "0000:0c:00.0", "b": "0000:0f:00.0"}[name], "power", "control")
   def awake(running, controls):
     for name, value in controls.items():
       with open(control(name), "w") as handle:
