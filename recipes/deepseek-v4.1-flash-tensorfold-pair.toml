@@ -30,19 +30,19 @@ license = "mit"
 files = ["model-00047-of-00048.safetensors", "model-00048-of-00048.safetensors", "model.safetensors.index.json", "config.json"]
 dest = "engram"
 
-# Rank 0 holds 102.3 GiB of weights, 3.5 of them the DSpark drafter's, and with its KV pool, CUDA graphs and workspaces
-# 105 GiB once loaded at the full 1M window (the compressed KV pool is about 0.9 GiB a rank per million positions). Next
+# Rank 0 holds 103.4 GiB of weights, 3.5 of them the DSpark drafter's, and with its KV pool, CUDA graphs and workspaces
+# 106 GiB once loaded at the full 1M window (the compressed KV pool is about 0.9 GiB a rank per million positions). Next
 # to the Omarchy desktop, with the kernel's free-memory watermark at its GB10 setting, that leaves the head about 6 GiB
-# available, and a 135K-token prompt didn't take it lower.
+# available, and a 131K-token prompt didn't take it lower.
 [[variant]]
 ctx = 1048576
-peak_ram_gib = 105
-peak_gpu_gib = 105
+peak_ram_gib = 106
+peak_gpu_gib = 106
 
 [[variant]]
 ctx = 262144
-peak_ram_gib = 104
-peak_gpu_gib = 104
+peak_ram_gib = 105
+peak_gpu_gib = 105
 
 [sampling]
 temperature = 1.0
