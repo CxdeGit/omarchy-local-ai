@@ -257,9 +257,8 @@ voice_brains = ["qwen4-35b-a3b-rtx5070l"]
 [[class]]
 gpu = "nvidia-rtx4090"
 vram_class = 24
-# Inkling finished Apps in 247–602 s. Capped Qwen4 reached 30 minutes on all four.
-# Capped Qwen4 led Games (73.33 vs 60.17) and Plugins (79.88 vs 15.38).
-recipes = ["inkling-2-mini-llamacpp-cuda-offload"]
+# On the coding evals Muse Glimmer 1.5 scored 87.3 at 4.5 minutes a build, Qwen4 85.7 at 13.8 and Inkling 85.1 at 9.2.
+recipes = ["muse-glimmer-1.5-30b-llamacpp-cuda-x86", "inkling-2-mini-llamacpp-cuda-offload"]
 # At 64K on the same 4090, Inkling scored 89.64 and capped Qwen4 scored 86.59 over three Voice repetitions.
 # Inkling's paired lead was 0.88 to 5.47 points at 90% confidence. Both fit beside the desktop.
 voice_brains = ["inkling-2-mini-llamacpp-cuda-offload"]

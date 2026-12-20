@@ -2990,8 +2990,8 @@ for machine, host in (("x86_64", "x86"), ("aarch64", "aarch64")):
                if row["available"] and row["id"] in offload_ids}
     if machine == "x86_64":
       text_pick, text_variant, _, _ = a.resolve_best(offload_catalog, offload_profile)
-      check("the RTX 4090 selects the 128K Inkling offload text preset",
-            text_pick == "inkling-2-mini-llamacpp-cuda-offload" and text_variant["ctx"] == 131072)
+      check("the RTX 4090 selects Muse Glimmer 1.5 with its full window for text",
+            text_pick == "muse-glimmer-1.5-30b-llamacpp-cuda-x86" and text_variant["ctx"] == 262144, repr((text_pick, text_variant)))
       voice_pick, voice_variant, _, _ = a.resolve_best(offload_catalog, offload_profile, field="voice_brains")
       check("the RTX 4090 selects the 128K Inkling offload Voice preset",
             voice_pick == "inkling-2-mini-llamacpp-cuda-offload" and voice_variant["ctx"] == 131072
