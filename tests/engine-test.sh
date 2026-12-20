@@ -846,6 +846,55 @@ with patch.object(a, "load_model", side_effect={"worker-copy-2": fleet_copy, "wo
   check("a copy runs from its original's weights, and is found among its copies",
         a.weights_id("worker-copy-2") == "worker" and a.weights_id("worker") == "worker"
         and a.copies_of("worker") == ["worker-copy-2"] and a.copies_of("worker-copy-2") == [])
+fleet_recipes = {"lead": {"kind": "text"}, "worker": {"kind": "text"}, "voice": {"kind": "voice"}}
+fleet_errors = a.validate_fleets({"fleet": [
+  {"id": "bad", "name": "Bad", "member": [{"recipe": "lead", "role": "lead", "count": 2}, {"recipe": "voice", "role": "boss", "port": 1}]},
+  {"id": "two", "name": "Two", "member": [{"recipe": "lead", "role": "lead"}, {"recipe": "nope", "role": "lead"}]},
+]}, fleet_recipes)
+check("fleet presets need one lead of one, text recipes, known roles and keys",
+      any("count must be" in e for e in fleet_errors) and any("isn't a text model" in e for e in fleet_errors)
+      and any("role must be" in e for e in fleet_errors) and any("unknown keys port" in e for e in fleet_errors)
+      and any("fleet[1]: needs exactly one lead" in e for e in fleet_errors) and any("unknown recipe nope" in e for e in fleet_errors), str(fleet_errors))
+check("fleet presets that are right pass",
+      a.validate_fleets({"fleet": [{"id": "ok", "name": "OK", "member": [{"recipe": "lead", "role": "lead", "ctx": 65536},
+                                                                        {"recipe": "worker", "role": "worker", "count": 2, "kv_cache": "q8_0"}]}]}, fleet_recipes) == [])
+uma = lambda gib: {"gpus": [{"vendor": "amd", "family": "amd-strix-halo", "unified": True, "memory_gib": gib}]}
+check("fleets are offered with 24 GiB across cards or 48 GiB unified, and not below",
+      a.fleet_unavailable(rx_profile) == "" and "needs 24 GiB" in a.fleet_unavailable({"gpus": [rx_a]})
+      and "needs 48 GiB" in a.fleet_unavailable(uma(32)) and a.fleet_unavailable(uma(64)) == "")
+fleet_preset = {"id": "f", "name": "F", "member": [{"recipe": "worker", "role": "worker", "count": 2, "ctx": 32768},
+                                                   {"recipe": "lead", "role": "lead"}]}
+def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None):
+  needs = needs or {"lead": 9, "worker": 7.5}
+  models = {rid: {"recipe_id": rid, "variant": {"peak_gpu_gib": needs[rid], "peak_ram_gib": 2}} for rid in needs}
+  models["old"] = {"recipe_id": "old", "variant": {"peak_gpu_gib": 9, "peak_ram_gib": 2}, "observed": {"gpu_used_gib": 8},
+                   "placement": ["/dev/dri/renderD129"]}
+  with patch.object(a, "load_model", side_effect=lambda rid: models.get(rid)), patch.object(a, "copies_of", return_value=[]), \
+       patch.object(a, "unit_active", side_effect=lambda rid: rid in running), patch.object(a, "running_models", return_value=set(running)), \
+       patch.object(a, "load_fleet", return_value=fleet), \
+       patch.object(a, "chosen_settings", side_effect=lambda manifest, catalog, settings: (None, dict(manifest["variant"], ctx=settings.get("ctx", 65536)), None, {}, None)), \
+       patch.object(a, "free_memory", side_effect=lambda card: (24.0, frees[card["render_node"]])), \
+       patch.object(a, "drives_display", side_effect=lambda card: card["render_node"] == "/dev/dri/renderD128"), \
+       patch.object(a, "card_busy_percent", side_effect=lambda card: 90 if card["render_node"] in busy else 0):
+    return a.fleet_plan(SimpleNamespace(), rx_profile, fleet_preset)
+fleet_layout = fleet_planned({"/dev/dri/renderD128": 14.4, "/dev/dri/renderD129": 15.8})
+check("a fleet starts largest first: the lead where it fits most snugly, beside the desktop, and the workers together",
+      fleet_layout["fits"] and [(m["id"], m["role"], m["gpu"], m["new"]) for m in fleet_layout["members"]]
+      == [("lead", "lead", 0, False), ("worker", "worker", 1, False), ("worker-copy-2", "worker", 1, True)], str(fleet_layout))
+check("a fleet's preview says what each card keeps", [c["left_gib"] for c in fleet_layout["cards"]] == [3.9, 0.8], str(fleet_layout["cards"]))
+fleet_busy = fleet_planned({"/dev/dri/renderD128": 14.4, "/dev/dri/renderD129": 15.8}, busy={"/dev/dri/renderD128"})
+check("a busy card (a game) is left alone, and the fleet doesn't start without it",
+      not fleet_busy["fits"] and "a busy card is left alone" in fleet_busy["reason"], fleet_busy["reason"])
+fleet_full = fleet_planned({"/dev/dri/renderD128": 14.4, "/dev/dri/renderD129": 6}, running=["other"])
+check("a fleet without room names the model short of it and what else runs",
+      not fleet_full["fits"] and "No card has room for worker" in fleet_full["reason"] and "Running outside this fleet: other" in fleet_full["reason"], fleet_full["reason"])
+fleet_replacing = fleet_planned({"/dev/dri/renderD128": 14.4, "/dev/dri/renderD129": 7.8}, running=["old"],
+                                fleet={"members": [{"id": "old", "role": "lead", "gpu": 1}]})
+check("deploying a fleet counts the memory of the one it replaces as free, and stops it",
+      fleet_replacing["fits"] and fleet_replacing["replaces"] == ["old"], str(fleet_replacing["reason"]))
+with patch.object(a, "load_model", return_value=None):
+  fleet_missing = a.fleet_plan(SimpleNamespace(), rx_profile, fleet_preset)
+check("a fleet needs its recipes set up first", not fleet_missing["fits"] and fleet_missing["missing"] == ["lead", "worker"], str(fleet_missing))
 check("a model's GPUs are numbered in the order the machine's are found, and not at all with one",
       a.gpu_numbers(rx_profile, rx_b) == [1] and a.gpu_numbers(rx_profile, rx_pair) == [0, 1]
       and a.gpu_numbers({"gpus": [rx_a]}, rx_a) == [])
@@ -1318,6 +1367,17 @@ with patch.object(a, "meminfo", return_value={"MemAvailable": 40 * 2**30}):
   check("free_memory on a discrete AMD GPU counts only mem_info_vram_used and ignores mem_info_gtt_used",
         a.free_memory(dict(dgpu_amd, sysfs=str(dgpu_sysfs))) == (40.0, 20.0),
         str(a.free_memory(dict(dgpu_amd, sysfs=str(dgpu_sysfs)))))
+# A suspended card's VRAM waits in GTT: the models running on it still hold theirs.
+held_card = dict(dgpu_amd, sysfs=str(dgpu_sysfs))
+held_models = {"m1": {"placement": [a.card_id(held_card)], "observed": {"gpu_used_gib": 7.0}},
+               "m2": {"placement": [a.card_id(held_card)], "variant": {"peak_gpu_gib": 7.5}},
+               "m3": {"placement": ["elsewhere"], "observed": {"gpu_used_gib": 9.0}}}
+with patch.object(a, "meminfo", return_value={"MemAvailable": 40 * 2**30}), \
+     patch.object(a, "known_models", return_value=list(held_models)), \
+     patch.object(a, "load_model", side_effect=held_models.get), \
+     patch.object(a, "unit_active", return_value=True):
+  check("free_memory on a suspended discrete AMD card counts what its running models hold",
+        a.free_memory(held_card) == (40.0, 9.5), str(a.free_memory(held_card)))
 # raise_gpu_memory reports total GPU-addressable limit (UMA + TTM GTT) on large-UMA APUs.
 with patch.object(a, "meminfo", return_value={"MemTotal": 62 * 2**30}), \
      patch.object(a, "_read", return_value=str(54 * 2**30 // page)):

@@ -1854,6 +1854,10 @@ class Catalog:
     self.recipes = _load_toml_dir(root, "recipes")
     with open(os.path.join(root, "best.toml"), "rb") as handle:
       self.best = tomllib.load(handle)
+    self.fleets = {}
+    if os.path.exists(os.path.join(root, "fleets.toml")):
+      with open(os.path.join(root, "fleets.toml"), "rb") as handle:
+        self.fleets = tomllib.load(handle)
 
   def errors(self):
     errors = []
@@ -1869,6 +1873,7 @@ class Catalog:
     for rid, recipe in self.recipes.items():
       errors += validate_recipe(rid, recipe, valid, self.root, invalid)
     errors += validate_best(self.best, self.recipes, self.root, self.runtimes)
+    errors += validate_fleets(getattr(self, "fleets", {}), self.recipes)
     return errors
 
 
@@ -4050,7 +4055,12 @@ def free_memory(gpu):
       gpu_free = max(0.0, gpu["memory_gib"] - gib(used))
       available += _uma_vram_free_gib(gpu, vram_used=vram_used)
     else:
-      gpu_free = max(0.0, gpu["memory_gib"] - gib(vram_used))
+      used = gib(vram_used)
+      # A card with no display runtime-suspends when idle, and the driver moves what its VRAM
+      # held into GTT until the models there next run: they hold it all the same.
+      if gib(_amd_gtt_used_bytes(gpu)) > 1:
+        used = max(used, held_gib(gpu))
+      gpu_free = max(0.0, gpu["memory_gib"] - used)
   elif gpu["vendor"] == "intel" and discrete_gpu(gpu):
     vram = xe_vram(gpu["render_node"])
     if vram:
@@ -4063,6 +4073,20 @@ def free_memory(gpu):
       with contextlib.suppress(ValueError):
         gpu_free = round(float(lines[0]) / 1024, 2)
   return available, gpu_free
+
+
+def held_gib(card):
+  """What the models running on a card hold of it: as measured, else as estimated."""
+  key = card_id(card)
+  held = 0.0
+  for rid in known_models():
+    manifest = load_model(rid) or {}
+    placement = manifest.get("placement") or []
+    if key not in placement or not unit_active(rid):
+      continue
+    used = (manifest.get("observed") or {}).get("gpu_used_gib") or (manifest.get("variant") or {}).get("peak_gpu_gib") or 0
+    held += used / len(placement)
+  return held
 
 
 def top_memory_users(count=3):
@@ -6611,6 +6635,34 @@ def settings_estimate(manifest, variant, profile, gpu):
           "estimated": bool(variant.get("estimated")), "fits": ok, "reason": reason}
 
 
+def save_settings(rid, runtime, variant, base, saved, shape, pin, profile):
+  """Saves a model's settings and pin with it and rewrites its unit; a running one keeps the old
+  until it restarts. Under the lock."""
+  manifest = resolve_model(rid)
+  manifest.update(runtime=runtime, variant=variant, attention_shape=shape)
+  for key, value in (("base_variant", base if saved else None), ("settings", saved or None), ("pin", pin)):
+    if value is None:
+      manifest.pop(key, None)
+    else:
+      manifest[key] = value
+  write_unit_files(rid, render_container(rid, manifest["recipe"], runtime, variant, manifest["roles"],
+                                         model_gpu(profile, manifest), manifest["fileset"]))
+  write_atomic(model_manifest_path(rid), json.dumps(manifest, indent=2) + "\n")
+  return manifest
+
+
+def chosen_settings(manifest, catalog, settings):
+  """A model's variant with these settings, as settings would save them: (runtime, variant, base,
+  saved, shape), saved leaving out what the recipe has already."""
+  recipe = manifest["recipe"]
+  runtime = settings_runtime(manifest, catalog)
+  base = base_variant(manifest)
+  shape = model_shape(manifest.get("copy_of") or manifest["recipe_id"], manifest)
+  default = recipe_settings(recipe, runtime, base)
+  saved = {name: value for name, value in settings.items() if value != default.get(name)}
+  return runtime, apply_settings(recipe, runtime, base, saved, shape), base, saved, shape
+
+
 def cmd_settings(argv):
   """Show or choose a text model's context, KV cache type and flash attention. A change is saved
   with the model and, when it runs, restarts it with them; --dry-run only estimates."""
@@ -6673,17 +6725,8 @@ def cmd_settings(argv):
     raise LocalError(f"{rid} can't run with these settings here: {estimate['reason']}")
   if apply:
     with Lock():
-      manifest = resolve_model(rid)
-      manifest.update(runtime=runtime, variant=variant, attention_shape=shape)
-      for key, value in (("base_variant", base if saved else None), ("settings", saved or None), ("pin", pin)):
-        if value is None:
-          manifest.pop(key, None)
-        else:
-          manifest[key] = value
-      write_unit_files(rid, render_container(rid, recipe, runtime, variant, manifest["roles"], model_gpu(profile, manifest), manifest["fileset"]))
-      write_atomic(model_manifest_path(rid), json.dumps(manifest, indent=2) + "\n")
-      running = unit_active(rid)
-      if running:
+      save_settings(rid, runtime, variant, base, saved, shape, pin, profile)
+      if unit_active(rid):
         say(f"Restarting {rid} with its new settings")
         stop_unit(rid)
         write_status(catalog, profile)
@@ -6761,27 +6804,427 @@ def cmd_copy(argv):
   catalog = load_catalog()
   profile = machine_profile()
   with Lock():
-    original = resolve_model(args.recipe)
-    rid = original.get("copy_of") or original["recipe_id"]
-    original = resolve_model(rid)
-    if manifest_kind(original) != "text" or original["runtime"].get("pair"):
-      raise LocalError(f"{rid} can't be copied: only a text model on this machine can")
-    taken = {(load_model(other) or {}).get("copy_number") for other in copies_of(rid)}
-    number = next(n for n in itertools.count(2) if n not in taken)
-    copy_id = f"{rid}-copy-{number}"
-    copy = synced_copy({"recipe_id": copy_id, "copy_of": rid, "copy_number": number,
-                        **({"settings": original["settings"]} if original.get("settings") else {})},
-                       original, catalog)
-    write_atomic(model_manifest_path(copy_id), json.dumps(copy, indent=2) + "\n")
-    write_unit_files(copy_id, render_container(copy_id, copy["recipe"], copy["runtime"], copy["variant"],
-                                               copy["roles"], model_gpu(profile, copy), copy["fileset"]))
-    port_for(copy_id)
+    copy = make_copy(args.recipe, catalog, profile)
     refresh_list_cache(catalog, profile)
     write_status(catalog, profile)
   if args.json:
-    print(json.dumps({"recipe": copy_id, "copy_of": rid, "copy": number}))
+    print(json.dumps({"recipe": copy["recipe_id"], "copy_of": copy["copy_of"], "copy": copy["copy_number"]}))
   else:
-    say(f"Set up {copy_id}, a copy of {rid} on its weights. Start it with: omarchy models start {copy_id}")
+    say(f"Set up {copy['recipe_id']}, a copy of {copy['copy_of']} on its weights. Start it with: omarchy models start {copy['recipe_id']}")
+  return 0
+
+
+def next_copy_number(rid):
+  taken = {(load_model(other) or {}).get("copy_number") for other in copies_of(rid)}
+  return next(n for n in itertools.count(2) if n not in taken)
+
+
+def make_copy(rid, catalog, profile):
+  """Sets up a stopped copy of a model under the lock, and returns its manifest."""
+  original = resolve_model(rid)
+  rid = original.get("copy_of") or original["recipe_id"]
+  original = resolve_model(rid)
+  if manifest_kind(original) != "text" or original["runtime"].get("pair"):
+    raise LocalError(f"{rid} can't be copied: only a text model on this machine can")
+  number = next_copy_number(rid)
+  copy_id = f"{rid}-copy-{number}"
+  copy = synced_copy({"recipe_id": copy_id, "copy_of": rid, "copy_number": number,
+                      **({"settings": original["settings"]} if original.get("settings") else {})},
+                     original, catalog)
+  write_atomic(model_manifest_path(copy_id), json.dumps(copy, indent=2) + "\n")
+  write_unit_files(copy_id, render_container(copy_id, copy["recipe"], copy["runtime"], copy["variant"],
+                                             copy["roles"], model_gpu(profile, copy), copy["fileset"]))
+  port_for(copy_id)
+  return copy
+
+
+# ---------------------------------------------------------------- tiny fleet
+#
+# A fleet is a lead model the agent talks to and workers it hands subtasks to, each model on a
+# card, from a preset in fleets.toml. Only a machine with the room for one is offered fleets at
+# all; a fleet starts only when asked, after a preview of where each model goes and what that
+# leaves; its models start largest first, and a failed start stops the ones it started. Workers
+# beyond a model's first are copies of it, on its weights. One fleet runs at a time.
+
+FLEET_MIN_DISCRETE_GIB = 24
+FLEET_MIN_UNIFIED_GIB = 48
+FLEET_ROLES = ("lead", "worker")
+FLEET_SETTINGS = ("ctx", "kv_cache", "flash_attn")
+
+
+def fleet_path():
+  return os.path.join(state_dir(), "fleet.json")
+
+
+def load_fleet():
+  with contextlib.suppress(OSError, ValueError):
+    with open(fleet_path()) as handle:
+      fleet = json.load(handle)
+    if isinstance(fleet, dict) and isinstance(fleet.get("members"), list):
+      return fleet
+  return None
+
+
+def validate_fleets(fleets, recipes):
+  errors = []
+  for index, preset in enumerate(fleets.get("fleet", [])):
+    where = f"fleets.toml fleet[{index}]"
+    if not isinstance(preset.get("id"), str) or not ID_RE.fullmatch(preset["id"]):
+      errors.append(f"{where}: needs an id")
+    if not isinstance(preset.get("name"), str) or not preset["name"]:
+      errors.append(f"{where}: needs a name")
+    members = preset.get("member", [])
+    if [member.get("role") for member in members].count("lead") != 1:
+      errors.append(f"{where}: needs exactly one lead")
+    for number, member in enumerate(members):
+      at = f"{where} member[{number}]"
+      if member.get("recipe") not in recipes:
+        errors.append(f"{at}: unknown recipe {member.get('recipe')}")
+      elif recipe_kind(recipes[member["recipe"]]) != "text":
+        errors.append(f"{at}: {member['recipe']} isn't a text model")
+      if member.get("role") not in FLEET_ROLES:
+        errors.append(f"{at}: role must be one of {', '.join(FLEET_ROLES)}")
+      if not isinstance(member.get("count", 1), int) or member.get("count", 1) < 1 or (member.get("role") == "lead" and member.get("count", 1) != 1):
+        errors.append(f"{at}: count must be a positive whole number, and 1 for the lead")
+      unknown = set(member) - {"recipe", "role", "count", *FLEET_SETTINGS}
+      if unknown:
+        errors.append(f"{at}: unknown keys {', '.join(sorted(unknown))}")
+  return errors
+
+
+def fleet_cards(profile):
+  """The cards a fleet spreads over: every card of the largest set of discrete cards one image
+  drives together, else the GPU with the most memory."""
+  pools = [gpu for gpu in profile["gpus"] if gpu.get("cards")]
+  if pools:
+    return list(max(pools, key=lambda pool: pool["memory_gib"])["cards"])
+  gpus = [gpu for gpu in profile["gpus"] if not gpu.get("nodes") and gpu.get("vendor") in ("nvidia", "amd", "intel")]
+  return [max(gpus, key=lambda gpu: gpu["memory_gib"])] if gpus else []
+
+
+def fleet_unavailable(profile):
+  """Why this machine isn't offered fleets, or "": a lead and workers need about 24 GiB of VRAM
+  across its cards, or 48 GiB of unified memory, to leave the desktop its share."""
+  cards = fleet_cards(profile)
+  if not cards:
+    return "Tiny Fleet needs a GPU"
+  if not discrete_gpu(cards[0]):
+    if cards[0]["memory_gib"] < FLEET_MIN_UNIFIED_GIB:
+      return (f"Tiny Fleet needs {FLEET_MIN_UNIFIED_GIB} GiB of memory the GPU can use; "
+              f"this machine's can use {cards[0]['memory_gib']:.0f}")
+    return ""
+  total = sum(card["memory_gib"] for card in cards)
+  if total < FLEET_MIN_DISCRETE_GIB:
+    return f"Tiny Fleet needs {FLEET_MIN_DISCRETE_GIB} GiB of VRAM across this machine's cards; they have {total:.0f}"
+  return ""
+
+
+def fleet_preset(catalog, preset_id):
+  for preset in catalog.fleets.get("fleet", []) + ([load_custom_fleet()] if load_custom_fleet() else []):
+    if preset["id"] == preset_id:
+      return preset
+  raise LocalError(f"No fleet {preset_id}: omarchy models fleet lists them")
+
+
+def custom_fleet_path():
+  return os.path.join(os.path.dirname(key_path()), "fleet-custom.json")
+
+
+def load_custom_fleet():
+  with contextlib.suppress(OSError, ValueError):
+    with open(custom_fleet_path()) as handle:
+      spec = json.load(handle)
+    if isinstance(spec, dict) and isinstance(spec.get("member"), list):
+      return spec
+  return None
+
+
+def fleet_spec(catalog, text):
+  """A fleet built in the panel, as JSON: a preset's members, checked as fleets.toml's are."""
+  try:
+    spec = json.loads(text)
+  except ValueError as error:
+    raise LocalError(f"The fleet isn't JSON: {error}")
+  if not isinstance(spec, dict) or not isinstance(spec.get("member"), list):
+    raise LocalError("A fleet needs its members")
+  spec = {"id": "custom", "name": spec.get("name") or "Custom", "member": spec["member"]}
+  errors = validate_fleets({"fleet": [spec]}, catalog.recipes)
+  if errors:
+    raise LocalError("; ".join(error.split(": ", 1)[-1] for error in errors))
+  return spec
+
+
+def fleet_models(catalog, profile):
+  """The models set up here a fleet can be built from, with the contexts and KV cache types each
+  takes: text models on this machine, not copies."""
+  models = []
+  for rid in sorted(known_models()):
+    manifest = load_model(rid) or {}
+    if not manifest or manifest.get("copy_of") or manifest_kind(manifest) != "text" or manifest["runtime"].get("pair"):
+      continue
+    runtime = settings_runtime(manifest, catalog)
+    base = base_variant(manifest)
+    options = {"ctx": [], "kv_cache": []}
+    if settings_configurable(manifest["recipe"], runtime):
+      options = setting_options(manifest["recipe"], runtime, base, model_shape(rid, manifest))
+    models.append({"id": rid, "name": manifest["recipe"].get("name", rid), "vendor": manifest["recipe"].get("vendor", ""),
+                   "ctx": [ctx for ctx in options.get("ctx", []) if ctx <= 262144], "kv_cache": options.get("kv_cache", []),
+                   "default_ctx": base.get("ctx"), "need_gib": base["peak_gpu_gib"]})
+  return models
+
+
+def fleet_instances(preset):
+  """Each model a preset runs, the lead first: its recipe, role and settings."""
+  instances = []
+  for member in sorted(preset.get("member", []), key=lambda member: member["role"] != "lead"):
+    settings = {name: member[name] for name in FLEET_SETTINGS if name in member}
+    instances += [{"recipe": member["recipe"], "role": member["role"], "settings": settings}] * member.get("count", 1)
+  return [dict(instance) for instance in instances]
+
+
+def card_number(profile, card):
+  numbers = gpu_numbers(profile, card)
+  return numbers[0] if numbers else 0
+
+
+def fleet_plan(catalog, profile, preset, probe=True):
+  """Where each model of a preset would go now and what that leaves: models already running stay
+  counted where they are, and a model of this fleet that runs gives its memory back to be placed
+  again. Each model, largest first, goes on the card it fits most snugly, a display's card keeping
+  room for the desktop and a busy one (a game) left alone, so the biggest gaps stay whole."""
+  unavailable = fleet_unavailable(profile)
+  cards = fleet_cards(profile)
+  plan = {"preset": preset["id"], "name": preset["name"], "fits": False, "reason": unavailable,
+          "missing": [], "members": [], "cards": [], "ram": {}}
+  if unavailable:
+    return plan
+  instances = fleet_instances(preset)
+  plan["missing"] = sorted({instance["recipe"] for instance in instances if load_model(instance["recipe"]) is None})
+  if plan["missing"]:
+    plan["reason"] = "Set up " + ", ".join(plan["missing"]) + " first: omarchy models use <recipe>"
+    return plan
+  # Members take the models set up already: the recipe itself, then its copies, then new copies.
+  ids = {}
+  for rid in {instance["recipe"] for instance in instances}:
+    copies = sorted(copies_of(rid), key=lambda other: (load_model(other) or {}).get("copy_number", 0))
+    ids[rid] = [rid] + copies
+  taken = {}
+  numbers = {rid: next_copy_number(rid) for rid in ids}
+  for instance in instances:
+    rid = instance["recipe"]
+    index = taken.get(rid, 0)
+    taken[rid] = index + 1
+    if index < len(ids[rid]):
+      instance.update(id=ids[rid][index], new=False)
+    else:
+      instance.update(id=f"{rid}-copy-{numbers[rid]}", new=True)
+      numbers[rid] += 1
+    original = load_model(rid)
+    manifest = load_model(instance["id"]) if not instance["new"] else original
+    try:
+      _, variant, _, _, _ = chosen_settings(manifest, catalog, instance["settings"])
+    except LocalError as error:
+      plan["reason"] = f"{rid}: {error}"
+      return plan
+    instance.update(need_gib=variant["peak_gpu_gib"], ram_gib=variant["peak_ram_gib"], ctx=variant.get("ctx"),
+                    running=not instance["new"] and unit_active(instance["id"]))
+  room = {}
+  for card in cards:
+    available, free = free_memory(card)
+    display = drives_display(card) if discrete_gpu(card) else False
+    busy = probe and discrete_gpu(card) and card_busy_percent(card) >= BUSY_PERCENT
+    room[card_id(card)] = {"gpu": card_number(profile, card), "display": display, "busy": busy, "free_gib": free,
+                           "room_gib": free - (DISPLAY_RESERVE_GIB if display else 0), "card": card}
+    plan["ram"]["available_gib"] = available
+  # This fleet's models that run now are placed again, and the running fleet's others stop when
+  # this one starts: both give their memory back.
+  members = {instance["id"] for instance in instances}
+  replaced = [member["id"] for member in (load_fleet() or {}).get("members", []) if member["id"] not in members]
+  staying = [instance["id"] for instance in instances if instance["running"]]
+  for rid in staying + replaced:
+    manifest = load_model(rid)
+    if not manifest or not unit_active(rid):
+      continue
+    used = (manifest.get("observed") or {}).get("gpu_used_gib") or manifest["variant"]["peak_gpu_gib"]
+    # One placed again is charged its estimate below, so it gives back at least that.
+    if rid in staying:
+      used = max(used, manifest["variant"]["peak_gpu_gib"])
+    for card_key in manifest.get("placement") or []:
+      if card_key in room:
+        room[card_key]["free_gib"] += used / len(manifest["placement"])
+        room[card_key]["room_gib"] += used / len(manifest["placement"])
+  for entry in room.values():
+    over = entry["free_gib"] - entry["card"]["memory_gib"]
+    if over > 0:
+      entry["free_gib"] -= over
+      entry["room_gib"] -= over
+  plan["replaces"] = [rid for rid in replaced if unit_active(rid)]
+  ram_need = sum(instance["ram_gib"] for instance in instances if not instance["running"])
+  plan["ram"]["need_gib"] = ram_need
+  order = sorted(instances, key=lambda instance: (-instance["need_gib"], instance["role"] != "lead"))
+  short = None
+  for instance in order:
+    fitting = [entry for entry in room.values() if not entry["busy"] and entry["room_gib"] >= instance["need_gib"]]
+    if not fitting:
+      short = short or instance
+      instance.update(gpu=None, card=None)
+      continue
+    entry = min(fitting, key=lambda entry: (entry["room_gib"], entry["display"]))
+    entry["room_gib"] -= instance["need_gib"]
+    instance.update(gpu=entry["gpu"], card=card_id(entry["card"]))
+  plan["members"] = [{key: instance[key] for key in ("id", "recipe", "role", "new", "running", "need_gib", "ram_gib", "ctx", "settings", "gpu", "card")}
+                     for instance in order]
+  plan["cards"] = [{key: entry[key] for key in ("gpu", "display", "busy", "free_gib")} | {"left_gib": round(max(0.0, entry["room_gib"]), 1)}
+                   for entry in sorted(room.values(), key=lambda entry: entry["gpu"])]
+  if short:
+    best = max((entry for entry in room.values() if not entry["busy"]), key=lambda entry: entry["room_gib"], default=None)
+    copy = re.search(r"-copy-(\d+)$", short["id"])
+    named = (getattr(catalog, "recipes", {}).get(short["recipe"]) or {}).get("name") or short["recipe"]
+    plan["reason"] = (f"No card has room for {named}{' #' + copy.group(1) if copy else ''} ({short['need_gib']:g} GiB)"
+                      + (f"; the most left is {max(0.0, best['room_gib']):.1f} GiB on GPU {best['gpu']}" if best else "")
+                      + ("; a busy card is left alone" if any(entry["busy"] for entry in room.values()) else ""))
+    others = sorted(rid for rid in running_models() if rid not in members and rid not in replaced)
+    if others:
+      plan["reason"] += f". Running outside this fleet: {', '.join(others)} (omarchy models stop <recipe>)"
+  elif ram_need + RESERVE_GIB > plan["ram"]["available_gib"]:
+    plan["reason"] = f"Needs {ram_need:g} GiB RAM plus {RESERVE_GIB:g} GiB for the desktop; {plan['ram']['available_gib']:.1f} GiB is free"
+  else:
+    plan.update(fits=True, reason="")
+  return plan
+
+
+def say_fleet_plan(plan):
+  say(f"Tiny Fleet: {plan['name']}")
+  for member in plan["members"]:
+    where = f"GPU {member['gpu']}" if member["gpu"] is not None else "no room"
+    notes = ", ".join(note for note in ("new copy" if member["new"] else "", "running" if member["running"] else "") if note)
+    say(f"  {member['role']:<7}{where:<10}{member['id']:<34}{member['need_gib']:>5g} GiB  {(member['ctx'] or 0) // 1024}K"
+        + (f"  ({notes})" if notes else ""))
+  if plan["cards"]:
+    say("  Left free: " + ", ".join(f"GPU {card['gpu']}{' (display)' if card['display'] else ''}{' (busy)' if card['busy'] else ''} "
+                                    f"{card['left_gib']:g} GiB" for card in plan["cards"]))
+
+
+def fleet_start(catalog, profile, preset):
+  """Starts a preset's models as planned, largest first; a failure stops the ones this started."""
+  plan = fleet_plan(catalog, profile, preset)
+  if not plan["fits"]:
+    raise LocalError(f"Can't start {plan['name']}: {plan['reason']}")
+  started = []
+  members = []
+  for rid in plan.get("replaces", []):
+    say(f"Stopping {rid}, of the fleet this replaces")
+    stop_unit(rid)
+  try:
+    for member in plan["members"]:
+      rid = member["id"]
+      if member["new"]:
+        rid = make_copy(member["recipe"], catalog, profile)["recipe_id"]
+      manifest = resolve_model(rid)
+      runtime, variant, base, saved, shape = chosen_settings(manifest, catalog, member["settings"])
+      changed = variant != manifest["variant"] or saved != (manifest.get("settings") or {}) or member["card"] != manifest.get("pin")
+      if changed:
+        save_settings(rid, runtime, variant, base, saved, shape, member["card"], profile)
+        if unit_active(rid):
+          say(f"Restarting {rid} for the fleet")
+          stop_unit(rid)
+      if not unit_active(rid):
+        say(f"Starting {rid} on GPU {member['gpu']} as {member['role']}")
+        _start(argparse.Namespace(recipe=rid, make_room=False), catalog, profile)
+        started.append(rid)
+      members.append({"id": rid, "role": member["role"], "gpu": member["gpu"]})
+  except (LocalError, KeyboardInterrupt):
+    for rid in reversed(started):
+      say(f"Stopping {rid}")
+      stop_unit(rid)
+    write_status(catalog, profile)
+    raise
+  fleet = {"preset": preset["id"], "name": preset["name"], "members": members, "spec": preset,
+           "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+  write_atomic(fleet_path(), json.dumps(fleet, indent=2) + "\n")
+  write_status(catalog, profile)
+  return fleet
+
+
+def cmd_fleet(argv):
+  """Tiny Fleet: a lead model and workers, each on a card. Without a command, lists the presets
+  this machine can run; start previews where each model would go and starts only with --yes."""
+  parser = argparse.ArgumentParser(prog="omarchy models fleet")
+  parser.add_argument("command", nargs="?", choices=["list", "preview", "start", "stop", "status"], default="list")
+  parser.add_argument("preset", nargs="?", help="the fleet preset, for preview and start")
+  parser.add_argument("--spec", help="a fleet built in the panel, as JSON, instead of a preset; start saves it as custom")
+  parser.add_argument("--yes", action="store_true", help="start after the preview, without asking")
+  parser.add_argument("--json", action="store_true")
+  args = parser.parse_args(argv)
+  catalog = load_catalog()
+  profile = machine_profile()
+  if args.command in ("list", "status"):
+    unavailable = fleet_unavailable(profile)
+    fleet = load_fleet()
+    if fleet:
+      fleet["members"] = [dict(member, running=unit_active(member["id"])) for member in fleet["members"]]
+    presets = [] if unavailable else [fleet_plan(catalog, profile, preset, probe=False) for preset in catalog.fleets.get("fleet", [])]
+    if args.json:
+      print(json.dumps({"available": not unavailable, "reason": unavailable, "running": fleet,
+                        "specs": catalog.fleets.get("fleet", []), "presets": presets, "custom": load_custom_fleet(),
+                        "models": [] if unavailable else fleet_models(catalog, profile),
+                        "gpus": [{"gpu": card_number(profile, card), "memory_gib": card["memory_gib"],
+                                  "display": discrete_gpu(card) and drives_display(card)} for card in fleet_cards(profile)]}, indent=2))
+      return 0
+    if fleet:
+      say(f"Running: {fleet['name']}")
+      for member in fleet["members"]:
+        say(f"  {member['role']:<7}GPU {member['gpu']}  {member['id']}" + ("" if member["running"] else "  (stopped)"))
+    if unavailable:
+      say(unavailable)
+      return 0
+    if args.command == "list":
+      for plan in presets:
+        say(f"{plan['preset']:<24}{plan['name']}" + ("" if plan["fits"] else f"  — {plan['reason']}"))
+      say("Preview one with: omarchy models fleet preview <preset>")
+    return 0
+  if args.command == "stop":
+    with Lock():
+      fleet = load_fleet()
+      if not fleet:
+        say("No fleet is running")
+        return 0
+      running = [member["id"] for member in fleet["members"] if unit_active(member["id"])]
+      write_status(catalog, profile, {rid: "deactivating" for rid in running})
+      for rid in running:
+        stop_unit(rid)
+      with contextlib.suppress(FileNotFoundError):
+        os.unlink(fleet_path())
+      evict_idle_weights()
+      write_status(catalog, profile)
+    say(f"Stopped {fleet['name']}" + (f": {', '.join(running)}" if running else ""))
+    return 0
+  if args.spec:
+    preset = fleet_spec(catalog, args.spec)
+  elif args.preset:
+    preset = fleet_preset(catalog, args.preset)
+  else:
+    raise LocalError(f"Name the fleet: omarchy models fleet {args.command} <preset>")
+  # A preview only reads, so the panel's doesn't wait on a model that's loading.
+  if args.command == "preview" or not args.yes:
+    plan = fleet_plan(catalog, profile, preset)
+    if args.json:
+      print(json.dumps(plan, indent=2))
+      return 0
+    say_fleet_plan(plan)
+    if not plan["fits"]:
+      say(f"Can't start it now: {plan['reason']}")
+      return 1
+    say(f"Start it with: omarchy models fleet start {preset['id']} --yes")
+    return 0
+  if args.spec:
+    write_atomic(custom_fleet_path(), json.dumps(preset, indent=2) + "\n")
+  with Lock():
+    fleet = fleet_start(catalog, profile, preset)
+  if args.json:
+    print(json.dumps(fleet, indent=2))
+  else:
+    say(f"Started {fleet['name']}: " + ", ".join(f"{member['id']} ({member['role']}, GPU {member['gpu']})" for member in fleet["members"]))
   return 0
 
 
@@ -8796,6 +9239,7 @@ COMMANDS = {
   "update": cmd_update,
   "settings": cmd_settings,
   "copy": cmd_copy,
+  "fleet": cmd_fleet,
   "remove": cmd_remove,
   "share": cmd_share,
   "network": cmd_network,
@@ -8827,6 +9271,7 @@ SUMMARIES = {
   "update": "Update a model that's set up to the catalog's runtime, weights and settings",
   "settings": "Show or choose a text model's context, KV cache type, flash attention and GPU",
   "copy": "Set up another instance of a text model, on the same weights",
+  "fleet": "Tiny Fleet: preview, start or stop a lead model and its workers",
   "remove": "Remove a model's weights, manifests and unused image",
   "share": "Share a model with the other machines on your tailnet, or stop with --off",
   "network": "List the models shared on your tailnet, including hosts that are offline",
