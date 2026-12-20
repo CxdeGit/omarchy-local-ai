@@ -38,6 +38,7 @@ import termios
 import threading
 import time
 import tomllib
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -5879,14 +5880,19 @@ def pending_update(manifest, catalog, profile):
     # A variant set up for the room the card had stays while the recipe still lists it.
     if manifest.get("variant_for_room") and base in recipe.get("variant", []):
       variant = base
-    variant = apply_settings(recipe, runtime, variant, manifest.get("settings"), manifest.get("attention_shape"))
+    # Saved settings the catalog no longer takes are dropped by setting it up again, a change in itself.
+    dropped = False
+    try:
+      variant = apply_settings(recipe, runtime, variant, manifest.get("settings"), manifest.get("attention_shape"))
+    except LocalError:
+      dropped = True
     change = {
       # By digest: an image that only moved to another name is the same image.
       "image": runtime["image"].rpartition("@")[2] != manifest["image"].rpartition("@")[2],
       "weights": recipe.get("artifacts") != manifest["recipe"].get("artifacts"),
-      "settings": False,
+      "settings": dropped,
     }
-    if not change["weights"]:
+    if not change["weights"] and not dropped:
       # The same files in the same roles: the units differ only by how the server is run.
       setup = (manifest["roles"], gpu, manifest["fileset"])
       # A pair's workers are started from its manifest's own pair table, not the unit.
@@ -6719,24 +6725,11 @@ def chosen_settings(manifest, catalog, settings):
   return runtime, apply_settings(recipe, runtime, base, saved, shape), base, saved, shape
 
 
-def cmd_settings(argv):
-  """Show or choose a text model's context, KV cache type and flash attention. A change is saved
-  with the model and, when it runs, restarts it with them; --dry-run only estimates."""
-  parser = argparse.ArgumentParser(prog="omarchy models settings")
-  parser.add_argument("recipe", help="the model")
-  parser.add_argument("--ctx", type=int, help="context window, in tokens")
-  parser.add_argument("--kv-cache", help="KV cache type, such as f16, q8_0 or q4_0")
-  parser.add_argument("--flash-attn", help="flash attention: on or off")
-  parser.add_argument("--gpu", help="with several cards: auto, or the number of the card to run on")
-  parser.add_argument("--reset", action="store_true", help="go back to the recipe's own settings")
-  parser.add_argument("--dry-run", action="store_true", help="estimate the memory the settings take, changing nothing")
-  parser.add_argument("--json", action="store_true")
-  args = parser.parse_args(argv)
-  catalog = load_catalog()
-  profile = machine_profile()
+def settings_plan(args, catalog, profile):
+  """What omarchy models settings would choose for a model as it's set up now."""
   manifest = resolve_model(args.recipe)
   rid = manifest["recipe_id"]
-  recipe, runtime = manifest["recipe"], manifest["runtime"]
+  recipe = manifest["recipe"]
   runtime = settings_runtime(manifest, catalog)
   if not settings_configurable(recipe, runtime):
     raise LocalError(f"{rid}'s settings can't be changed")
@@ -6769,43 +6762,105 @@ def cmd_settings(argv):
   saved = {name: value for name, value in saved.items() if value != default.get(name)}
   variant = apply_settings(recipe, runtime, base, saved, shape)
   options = setting_options(recipe, runtime, base, shape)
-  chosen = {**default, **saved}
   by_ctx = []
   for ctx in options["ctx"]:
     with contextlib.suppress(LocalError):
       by_ctx.append(settings_estimate(manifest, apply_settings(recipe, runtime, base, dict(saved, ctx=ctx), shape), profile, gpu))
-  estimate = settings_estimate(manifest, variant, profile, gpu)
-  changed = variant != manifest["variant"] or saved != (manifest.get("settings") or {}) or pin != manifest.get("pin")
-  apply = changed and not args.dry_run
-  if apply and not estimate["fits"]:
-    raise LocalError(f"{rid} can't run with these settings here: {estimate['reason']}")
+  return types.SimpleNamespace(
+    manifest=manifest, rid=rid, runtime=runtime, gpu=gpu, cards=cards, pin=pin, pinned=pinned, base=base,
+    shape=shape, default=default, saved=saved, chosen={**default, **saved}, variant=variant, options=options,
+    by_ctx=by_ctx, estimate=settings_estimate(manifest, variant, profile, gpu),
+    changed=variant != manifest["variant"] or saved != (manifest.get("settings") or {}) or pin != manifest.get("pin"))
+
+
+def restart_room(profile, manifest, variant, gpu):
+  """Whether a running model can restart with `variant` on `gpu` beside what else runs now: what
+  it holds comes back when it stops, its VRAM only where it stays on the same cards."""
+  old = manifest["variant"]
+  here = {card_id(card) for card in gpu_cards(model_gpu(profile, manifest))}
+  stays = here <= {card_id(card) for card in gpu_cards(gpu)}
+  grown = dict(variant, peak_ram_gib=max(0.0, variant["peak_ram_gib"] - old["peak_ram_gib"]),
+               peak_gpu_gib=max(0.0, variant["peak_gpu_gib"] - (old["peak_gpu_gib"] if stays else 0.0)))
+  available, gpu_free = free_memory(gpu)
+  return _has_headroom(grown, available, gpu_free, _uma_vram_free_gib(gpu))
+
+
+def change_settings(plan, catalog, profile):
+  """Saves a model's new settings and, when it runs, restarts it with them. A running model keeps
+  its old ones when the new don't fit beside what else runs, and goes back to them when it
+  doesn't start with the new. Under the lock."""
+  rid, manifest = plan.rid, plan.manifest
+  if not plan.estimate["fits"]:
+    raise LocalError(f"{rid} can't run with these settings here: {plan.estimate['reason']}")
+  running = unit_active(rid)
+  if running and not restart_room(profile, manifest, plan.variant, plan.gpu):
+    raise LocalError(f"{rid} has no room for these settings beside what else runs now, so it keeps its own. "
+                     "Stop another model first.", short=NOT_ENOUGH_MEMORY)
+  previous_unit = open(quadlet_path(rid)).read() if os.path.isfile(quadlet_path(rid)) else None
+  save_settings(rid, plan.runtime, plan.variant, plan.base, plan.saved, plan.shape, plan.pin, profile)
+  if not running:
+    write_status(catalog, profile)
+    return
+  say(f"Restarting {rid} with its new settings")
+  stop_unit(rid)
+  write_status(catalog, profile)
+  try:
+    # 1 is a stop asked for while it loaded: it stays stopped, on the new settings.
+    _start(argparse.Namespace(recipe=rid, make_room=False), catalog, profile)
+  except LocalError as error:
+    say(f"Restoring {rid}'s previous settings")
+    write_atomic(model_manifest_path(rid), json.dumps(manifest, indent=2) + "\n")
+    write_unit_files(rid, previous_unit)
+    if systemctl("start", unit_name(rid)).returncode == 0:
+      clear_error(rid)
+    write_status(catalog, profile)
+    raise LocalError(f"{rid} didn't start with its new settings, so it's back on its old ones: {error}",
+                     short=error.short) from error
+
+
+def cmd_settings(argv):
+  """Show or choose a text model's context, KV cache type and flash attention. A change is saved
+  with the model and, when it runs, restarts it with them; --dry-run only estimates."""
+  parser = argparse.ArgumentParser(prog="omarchy models settings")
+  parser.add_argument("recipe", help="the model")
+  parser.add_argument("--ctx", type=int, help="context window, in tokens")
+  parser.add_argument("--kv-cache", help="KV cache type, such as f16, q8_0 or q4_0")
+  parser.add_argument("--flash-attn", help="flash attention: on or off")
+  parser.add_argument("--gpu", help="with several cards: auto, or the number of the card to run on")
+  parser.add_argument("--reset", action="store_true", help="go back to the recipe's own settings")
+  parser.add_argument("--dry-run", action="store_true", help="estimate the memory the settings take, changing nothing")
+  parser.add_argument("--json", action="store_true")
+  args = parser.parse_args(argv)
+  catalog = load_catalog()
+  profile = machine_profile()
+  plan = settings_plan(args, catalog, profile)
+  apply = plan.changed and not args.dry_run
   if apply:
-    with Lock():
-      save_settings(rid, runtime, variant, base, saved, shape, pin, profile)
-      if unit_active(rid):
-        say(f"Restarting {rid} with its new settings")
-        stop_unit(rid)
-        write_status(catalog, profile)
-        _start(argparse.Namespace(recipe=rid, make_room=False), catalog, profile)
-      else:
-        write_status(catalog, profile)
+    # Chosen again from the setup as it is once the lock is held, which an update may have
+    # changed meanwhile; under --json, what it says on the way goes to stderr.
+    with Lock(), contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout):
+      plan = settings_plan(args, catalog, profile)
+      apply = plan.changed
+      if apply:
+        change_settings(plan, catalog, profile)
+  rid, pinned, estimate, chosen, saved, default = plan.rid, plan.pinned, plan.estimate, plan.chosen, plan.saved, plan.default
   if args.json:
-    print(json.dumps({"recipe": rid, "settings": chosen, "default": default, "options": options,
-                      "estimate": estimate, "by_ctx": by_ctx, "memory_kind": "vram" if discrete_gpu(gpu) else "ram",
+    print(json.dumps({"recipe": rid, "settings": chosen, "default": default, "options": plan.options,
+                      "estimate": estimate, "by_ctx": plan.by_ctx, "memory_kind": "vram" if discrete_gpu(plan.gpu) else "ram",
                       "gpu": {"chosen": gpu_numbers(profile, pinned)[0] if pinned else "auto",
-                              "options": ["auto", *sorted(cards)] if len(cards) > 1 else []},
+                              "options": ["auto", *sorted(plan.cards)] if len(plan.cards) > 1 else []},
                       "applied": apply}, indent=2))
     return 0
   kinds = {"ctx": "context", "kv_cache": "KV cache", "flash_attn": "flash attention"}
   for name, value in chosen.items():
     mark = "" if name not in saved else f" (recipe: {default[name]})"
     say(f"{kinds[name]:<16} {value:,}{mark}" if name == "ctx" else f"{kinds[name]:<16} {value}{mark}")
-  if len(cards) > 1:
+  if len(plan.cards) > 1:
     say(f"{'GPU':<16} {gpu_numbers(profile, pinned)[0] if pinned else 'auto'}")
   memory = f"{estimate['peak_gpu_gib']:g} GiB GPU, {estimate['peak_ram_gib']:g} GiB RAM"
   say(f"{'memory':<16} {'about ' if estimate['estimated'] else ''}{memory}" + ("" if estimate["fits"] else f" — {estimate['reason']}"))
   asked = args.reset or any(value is not None for value in (args.ctx, args.kv_cache, args.flash_attn, args.gpu))
-  if asked and not changed:
+  if asked and not plan.changed:
     say("Nothing changed")
   elif apply:
     say(f"Saved {rid}'s settings")

@@ -9,6 +9,7 @@ export HOME="$scratch" ENGINE_ROOT="$ROOT" PYTHONDONTWRITEBYTECODE=1
 export XDG_CONFIG_HOME="$HOME/.config"
 
 python3 -I <<'PY'
+import contextlib
 import copy
 import hashlib
 import io
@@ -2142,6 +2143,55 @@ check("a variant set up for a card's room is not updated to the larger one",
       and room_update(dict(recipe, variant=[larger]), variant_for_room=True)["settings"])
 # A pair's workers start from the manifest's own pair table, so a change there is an update too.
 check("a paired runtime's new worker settings are an update", update_for(recipe, dict(runtime, pair={"nodes": 2, "env": {"RESERVE": "9"}}))["settings"])
+with patch.object(a, "apply_settings", side_effect=a.LocalError("kv_cache can't be q5_1")):
+  rejected = update_for(recipe, dict(runtime, image=runtime["image"].replace("a" * 64, "b" * 64)))
+check("saved settings the catalog no longer takes still show the update, which drops them",
+      rejected == {"image": True, "weights": False, "settings": True, "download_bytes": None}, str(rejected))
+
+# Changing a running model's settings: it keeps its own when the new don't fit beside what else
+# runs, and goes back to them when it doesn't start with the new.
+set_plan = SimpleNamespace(rid="current", manifest=dict(manifest), runtime=runtime, gpu=gpu, base=variant,
+                           saved={"ctx": 8192}, shape=None, pin=None, variant=dict(variant, ctx=8192),
+                           estimate={"fits": True, "reason": ""})
+Path(a.quadlet_path("current")).parent.mkdir(parents=True, exist_ok=True)
+Path(a.quadlet_path("current")).write_text("[Container]\n# old unit\n")
+with patch.object(a, "unit_active", return_value=True), patch.object(a, "restart_room", return_value=False), \
+     patch.object(a, "save_settings") as saved_settings, patch.object(a, "stop_unit") as stopped:
+  raises("settings that don't fit beside the running models leave a running model as it was",
+         lambda: a.change_settings(set_plan, a.load_catalog(), profile), "keeps its own")
+  check("nothing is saved or stopped when they don't fit", not saved_settings.called and not stopped.called)
+def failing_start(args, catalog, profile_):
+  raise a.LocalError("Not enough free memory right now", short="Not enough memory")
+with patch.object(a, "unit_active", return_value=True), patch.object(a, "restart_room", return_value=True), \
+     patch.object(a, "save_settings", side_effect=lambda *args: Path(a.quadlet_path("current")).write_text("new unit\n")), \
+     patch.object(a, "stop_unit"), patch.object(a, "write_status"), patch.object(a, "_start", side_effect=failing_start), \
+     patch.object(a, "write_unit_files", side_effect=lambda rid, text: Path(a.quadlet_path(rid)).write_text(text)), \
+     patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0)) as restarted:
+  raises("a restart that fails on the new settings says so", lambda: a.change_settings(set_plan, a.load_catalog(), profile), "back on its old ones")
+check("a failed restart puts back the old unit and manifest, and starts the model again",
+      Path(a.quadlet_path("current")).read_text() == "[Container]\n# old unit\n"
+      and a.load_model("current")["variant"] == manifest["variant"]
+      and restarted.call_args.args == ("start", a.unit_name("current")))
+room_a, room_b = dict(gpu, render_node="/dev/dri/renderD128"), dict(gpu, render_node="/dev/dri/renderD129")
+held = dict(manifest, variant=dict(variant, peak_gpu_gib=10.0, peak_ram_gib=2.0))
+bigger = dict(variant, peak_gpu_gib=12.0, peak_ram_gib=2.0)
+def room_for(target, gpu_free):
+  with patch.object(a, "model_gpu", return_value=room_a), patch.object(a, "free_memory", return_value=(20.0, gpu_free)), \
+       patch.object(a, "_uma_vram_free_gib", return_value=0.0):
+    return a.restart_room(profile, held, bigger, target)
+check("a restart on the same card needs room only for what it grows by",
+      room_for(room_a, 3.0) and not room_for(room_a, 1.0))
+check("a restart on another card needs room there for all of it", not room_for(room_b, 11.0) and room_for(room_b, 12.0))
+set_plan.changed = True
+for name, value in (("cards", {}), ("pinned", None), ("chosen", {"ctx": 8192}), ("default", {"ctx": 4096}), ("options", {"ctx": [4096, 8192]}), ("by_ctx", [])):
+  setattr(set_plan, name, value)
+json_out = io.StringIO()
+with patch.object(a, "load_catalog"), patch.object(a, "machine_profile", return_value=profile), \
+     patch.object(a, "settings_plan", return_value=set_plan), patch.object(a, "Lock", return_value=contextlib.nullcontext()), \
+     patch.object(a, "change_settings", side_effect=lambda *args: a.say("Restarting current with its new settings")), \
+     contextlib.redirect_stdout(json_out), contextlib.redirect_stderr(io.StringIO()):
+  a.cmd_settings(["current", "--ctx", "8192", "--json"])
+check("settings --json stays one JSON document while it restarts the model", json.loads(json_out.getvalue())["applied"] is True, json_out.getvalue())
 # The download is sized by refresh, which asks the registry and Hugging Face, and shown once it has:
 # the new image's layers the current one lacks, and the weights not in the store.
 newer = dict(runtime, image=runtime["image"].replace("a" * 64, "b" * 64))
