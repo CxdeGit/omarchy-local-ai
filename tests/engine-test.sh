@@ -474,10 +474,16 @@ full_variant = {"peak_ram_gib": 4, "peak_gpu_gib": 15}
 offload_variant = {"peak_ram_gib": 14, "peak_gpu_gib": 8, "args": ["--offload-to-cpu"]}
 shared_card = {"kind": "image", "variant": [full_variant, offload_variant]}
 card_profile = dict(big_card, gpus=[card_16])
-def roomy(recipe, variant, free_vram, held=0.0, gpu=card_16, profile=card_profile, allow_shorter=False):
-  with (patch.object(a, "free_memory", return_value=(40.0, free_vram)),
+def roomy(recipe, variant, free_vram, held=0.0, gpu=card_16, profile=card_profile, allow_shorter=False, runtime=None):
+  with (patch.object(a, "free_memory", side_effect=lambda card: (40.0, free_vram(card) if callable(free_vram) else free_vram)),
         patch.object(a, "local_held_vram_gib", return_value=held)):
-    return a.roomy_variant(recipe, variant, profile, gpu, allow_shorter=allow_shorter)
+    return a.roomy_variant(recipe, variant, profile, gpu, allow_shorter=allow_shorter, runtime=runtime)
+card_24 = dict(card_16, family="amd-gfx1100", render_node="/dev/dri/renderD131", sysfs="/sys/xtx", vram_gib=23.98, memory_gib=23.98, max_memory_gib=23.98, vram_class=24)
+two_cards = dict(card_profile, gpus=[card_16, card_24] + a.combined_gpus([card_16, card_24]))
+check("one card of several is judged by the roomiest its runtime can run on",
+      roomy(shared_card, full_variant, lambda card: 22.0 if card is card_24 else 13.6, profile=two_cards) is full_variant
+      and roomy(shared_card, full_variant, lambda card: 22.0 if card is card_24 else 13.6, profile=two_cards,
+                runtime={"gpus": [a.gpu_class("amd-gfx1200")]}) is offload_variant)
 check("a card with room for the largest variant keeps it, counting what running models would free",
       a.pick_variant(shared_card, card_profile, card_16)[0] is full_variant
       and roomy(shared_card, full_variant, 15.2) is full_variant
@@ -970,9 +976,15 @@ check("two discrete Intel Arc cards of one family add a combined GPU on both ren
 # Cards of different families pool when one image drives them all: Vulkan for AMD and Intel, CUDA for NVIDIA.
 xtx = dict(rx_a, family="amd-gfx1100", render_node="/dev/dri/renderD130", vram_gib=23.98, memory_gib=23.98, pdev="0000:10:00.0")
 mixed_amd = a.combined_gpus([rx_a, rx_b, xtx])
-check("mixed AMD families pool into one GPU named for each family and count",
-      len(mixed_amd) == 1 and mixed_amd[0]["family"] == "amd-gfx1100+amd-gfx1201-x2"
-      and mixed_amd[0]["memory_gib"] == 55.82 and len(mixed_amd[0]["cards"]) == 3, str(mixed_amd))
+check("mixed AMD families pool into one GPU named for each family and count, and a family's pair into one of its own",
+      [gpu["family"] for gpu in mixed_amd] == ["amd-gfx1100+amd-gfx1201-x2", "amd-gfx1201-x2"]
+      and mixed_amd[0]["memory_gib"] == 55.82 and len(mixed_amd[0]["cards"]) == 3 and mixed_amd[1]["memory_gib"] == 31.84, str(mixed_amd))
+mixed_profile = {"gpus": [rx_a, rx_b, xtx] + mixed_amd}
+gfx1201_only = {"gpus": ["amd-gfx1201"], "split_cards": True}
+check("a card's pool is all the cards together, and for a runtime the largest it can split across",
+      a.card_pool(mixed_profile, rx_a)["family"] == "amd-gfx1100+amd-gfx1201-x2"
+      and a.card_pool(mixed_profile, rx_a, gfx1201_only)["family"] == "amd-gfx1201-x2"
+      and a.card_pool(mixed_profile, xtx, gfx1201_only) is None)
 amd_intel = a.combined_gpus([rx_a, b580])
 check("AMD and Intel cards pool for a Vulkan runtime that runs on both, and not for one that runs on AMD alone",
       len(amd_intel) == 1 and amd_intel[0]["family"] == "amd-gfx1201+intel-arc-b580"
@@ -1028,6 +1040,10 @@ check("settings that match the recipe keep its measured variant, and a measured 
 half = a.apply_settings(set_recipe, set_rt, set_base, {"ctx": 65536}, set_shape)
 check("a shorter context is estimated from the slope between measured contexts, with no margin as it shrinks",
       half["ctx"] == 65536 and half["peak_gpu_gib"] == 20.5 and half["peak_ram_gib"] == 20.5 and half["estimated"] and "settings" not in half, str(half))
+offload = dict(set_recipe, variant=[dict(set_base, ctx=131072, peak_ram_gib=18, peak_gpu_gib=17), dict(set_base, ctx=65536, peak_ram_gib=18, peak_gpu_gib=12.5)])
+from_long, from_short = (a.apply_settings(offload, set_rt, base, {"ctx": 32768}, set_shape) for base in offload["variant"])
+check("weights kept in RAM beside the card take the same RAM at a shorter context, whichever measured context it's estimated from",
+      from_long["peak_ram_gib"] == from_short["peak_ram_gib"] == 18 and from_long["peak_gpu_gib"] == from_short["peak_gpu_gib"], f"{from_long} {from_short}")
 f16 = a.apply_settings(set_recipe, set_rt, set_base, {"kv_cache": "f16"}, set_shape)
 check("a wider KV cache scales the context's share by bytes per value, plus a margin as it grows",
       f16["peak_gpu_gib"] == 25.2 and f16["settings"] == {"kv_cache": "f16"}, str(f16))
@@ -1445,6 +1461,14 @@ split = {"h3": {"gpu": "amd-a", "variant": {"peak_gpu_gib": 38, "peak_ram_gib": 
 with patch.object(a, "load_model", side_effect=split.get), patch.object(a, "choose_gpu", side_effect=lambda profile, family=None: cards[family]):
   a.add_clip_lengths(record, catalog_h3, profile)
 check("a model on another GPU leaves the clip's room alone", record["models"]["h3"]["max_seconds"] == 6)
+record = {"models": {"h3": {"kind": "video", "unit": "active"}, "big": {"kind": "text", "unit": "active"}}}
+card_a, card_b = dict(cards["amd-a"], render_node="/dev/dri/renderD128"), dict(cards["amd-b"], render_node="/dev/dri/renderD129")
+both = {"amd-a": card_a, "amd-a+amd-b": dict(card_a, family="amd-a+amd-b", memory_gib=78, cards=[card_a, card_b])}
+across = {"h3": {"gpu": "amd-a", "variant": {"peak_gpu_gib": 38, "peak_ram_gib": 38}}, "big": {"gpu": "amd-a+amd-b", "variant": {"peak_gpu_gib": 24, "peak_ram_gib": 2}}}
+with patch.object(a, "load_model", side_effect=across.get), patch.object(a, "choose_gpu", side_effect=lambda profile, family=None: both[family]):
+  a.add_clip_lengths(record, catalog_h3, profile)
+check("a model split across the clip's card and another takes its share of the clip's room", record["models"]["h3"]["max_seconds"] == 3,
+      str(record["models"]["h3"].get("max_seconds")))
 record = {"models": {"h3": {"kind": "video", "unit": "active"}, "big": {"kind": "text", "unit": "active"}}}
 spark = {"nvidia-gb10": dict(gpu, family="nvidia-gb10", memory_gib=120), "nvidia-gb10-pair": dict(gpu, family="nvidia-gb10-pair", nodes=2, memory_gib=120)}
 paired = {"h3": {"gpu": "nvidia-gb10", "variant": {"peak_gpu_gib": 46, "peak_ram_gib": 46}}, "big": {"gpu": "nvidia-gb10-pair", "variant": {"peak_gpu_gib": 70, "peak_ram_gib": 70}}}

@@ -628,13 +628,21 @@ def gpu_cards(gpu):
 def combined_gpus(gpus):
   """One combined GPU of all the discrete cards one image can drive together, their VRAM summed:
   AMD and Intel cards through Vulkan on their render nodes, NVIDIA cards through CUDA. It is
-  named for its families, each with its count: amd-gfx1201-x2, amd-gfx1100+amd-gfx1201."""
+  named for its families, each with its count: amd-gfx1201-x2, amd-gfx1100+amd-gfx1201. Where
+  the cards are of several families, each family of two or more is combined on its own as well,
+  for a runtime that can't drive the others: two RTX 4090s beside a card its CUDA targets leave out."""
   pools = {}
   for gpu in gpus:
     if discrete_gpu(gpu):
       pools.setdefault(gpu["vendor"] == "nvidia", []).append(gpu)
-  combined = []
+  groups = []
   for cards in pools.values():
+    groups.append(cards)
+    families = {card["family"] for card in cards}
+    if len(families) > 1:
+      groups.extend(same for family in sorted(families) if len(same := [card for card in cards if card["family"] == family]) > 1)
+  combined = []
+  for cards in groups:
     if len(cards) < 2:
       continue
     counts = {}
@@ -658,11 +666,14 @@ def card_id(card):
   return card.get("nvidia_uuid") or card.get("render_node") or card.get("family", "")
 
 
-def card_pool(profile, gpu):
-  """The combined GPU a discrete card, or several, belongs to, or None."""
+def card_pool(profile, gpu, runtime=None):
+  """The combined GPU a discrete card, or several, belongs to, or None: the one of all the cards
+  driven together, or with a runtime, the largest that runtime can split a model across."""
   ids = {card_id(card) for card in gpu_cards(gpu)}
-  return next((pool for pool in profile["gpus"]
-               if pool.get("cards") and ids <= {card_id(card) for card in pool["cards"]}), None)
+  pools = [pool for pool in profile["gpus"] if pool.get("cards") and ids <= {card_id(card) for card in pool["cards"]}]
+  if runtime is not None:
+    pools = [pool for pool in pools if runtime_supports(runtime, pool)]
+  return max(pools, key=lambda pool: len(pool["cards"]), default=None)
 
 
 def card_device_dir(card):
@@ -742,8 +753,9 @@ def place(profile, manifest, variant=None, catalog=None, probe=True):
       speeds = card_speeds(catalog, manifest["recipe"], profile, [card for card, _, _ in roomy])
     fast = {card_id(card): bool(speeds) and speed >= 0.9 * max(speeds) for (card, _, _), speed in zip(roomy, speeds or [0] * len(roomy))}
     return max(roomy, key=lambda item: (not busy[card_id(item[0])], fast[card_id(item[0])], not item[2], item[1]))[0]
-  if runtime_supports(runtime, pool):
-    return pool
+  split = card_pool(profile, gpu, runtime)
+  if split:
+    return split
   tight = [(card, free) for card, free, _ in frees.values() if free >= need]
   return max(tight, key=lambda item: item[1])[0] if tight else gpu
 
@@ -2037,7 +2049,7 @@ def local_held_vram_gib(gpu):
   return gib(held)
 
 
-def roomy_variant(recipe, variant, profile, gpu, *, allow_shorter=False):
+def roomy_variant(recipe, variant, profile, gpu, *, allow_shorter=False, runtime=None):
   """The variant to set up on a discrete card that something besides local models shares, such
   as the desktop it drives. Fit goes by the card's size, so the largest variant can fit a card
   and never what the desktop leaves of it: a 15 GiB variant on a 16 GB card whose desktop holds
@@ -2045,9 +2057,10 @@ def roomy_variant(recipe, variant, profile, gpu, *, allow_shorter=False):
   can give. An explicitly requested context can only use variants at that context."""
   if not discrete_gpu(gpu) or variant["peak_gpu_gib"] <= 0:
     return variant
-  # One card of several is judged by the roomiest, where its start places it.
+  # One card of several is judged by the roomiest its runtime can run on, where its start places it.
   pool = card_pool(profile, gpu) if not gpu.get("cards") else None
-  room = max(free_memory(card)[1] + local_held_vram_gib(card) for card in (pool["cards"] if pool else [gpu]))
+  cards = [card for card in (pool["cards"] if pool else [gpu]) if runtime is None or runtime_supports(runtime, card)] or [gpu]
+  room = max(free_memory(card)[1] + local_held_vram_gib(card) for card in cards)
   if variant["peak_gpu_gib"] <= room:
     return variant
   ctx = variant.get("ctx")
@@ -3129,15 +3142,32 @@ def setting_options(recipe, runtime, base, shape):
   return options
 
 
+def measured_peer(recipe, base):
+  """The measured variant of the same setup as the base at the context nearest it, or None."""
+  peers = [v for v in recipe.get("variant", [])
+           if v.get("ctx") and base.get("ctx") and v["ctx"] != base["ctx"]
+           and discrete_variant(v) == discrete_variant(base) and v.get("args") == base.get("args")]
+  return min(peers, key=lambda v: abs(v["ctx"] - base["ctx"])) if peers else None
+
+
+def ram_per_gpu_gib(recipe, base):
+  """How much host RAM a model takes for each GiB more of GPU memory: as the base and the nearest
+  other measured context of the same setup show, else 1 where the GPU's share is RAM (unified
+  memory) and 0 where it's a card's own. Weights kept in RAM beside a card take the same RAM
+  at every context, however unified the variant looks."""
+  peer = measured_peer(recipe, base)
+  if peer and peer["peak_gpu_gib"] != base["peak_gpu_gib"]:
+    slope = (peer["peak_ram_gib"] - base["peak_ram_gib"]) / (peer["peak_gpu_gib"] - base["peak_gpu_gib"])
+    return min(1.0, max(0.0, slope))
+  return 0.0 if discrete_variant(base) else 1.0
+
+
 def kv_gib_per_token(recipe, base, shape, kv_cache):
   """GiB one token of context takes, with the recipe's own KV cache type: the slope between the
   base variant and the nearest other measured context of the same setup, else the model file's
   key and value widths. None when neither says."""
-  peers = [v for v in recipe.get("variant", [])
-           if v.get("ctx") and base.get("ctx") and v["ctx"] != base["ctx"]
-           and discrete_variant(v) == discrete_variant(base) and v.get("args") == base.get("args")]
-  if peers:
-    peer = min(peers, key=lambda v: abs(v["ctx"] - base["ctx"]))
+  peer = measured_peer(recipe, base)
+  if peer:
     slope = (peer["peak_gpu_gib"] - base["peak_gpu_gib"]) / (peer["ctx"] - base["ctx"])
     if slope > 0:
       return slope
@@ -3190,8 +3220,7 @@ def apply_settings(recipe, runtime, base, settings, shape):
   peak_gpu = max(0.5, fixed + per_token * scale * ctx + attention_scores_gib(recipe, args, shape, ctx, chosen.get("flash_attn")))
   if peak_gpu > base["peak_gpu_gib"]:
     peak_gpu += ESTIMATE_MARGIN_GIB
-  # A variant sized for unified memory counts the GPU's share as RAM, so it moves with it.
-  peak_ram = base["peak_ram_gib"] if discrete_variant(base) else max(0.5, base["peak_ram_gib"] + peak_gpu - base["peak_gpu_gib"])
+  peak_ram = max(0.5, base["peak_ram_gib"] + ram_per_gpu_gib(recipe, base) * (peak_gpu - base["peak_gpu_gib"]))
   overrides = {name: value for name, value in chosen.items() if name != "ctx" and value != default[name]}
   variant = dict(base, ctx=ctx, peak_gpu_gib=math.ceil(peak_gpu * 10) / 10, peak_ram_gib=math.ceil(peak_ram * 10) / 10, estimated=True)
   if overrides:
@@ -5409,7 +5438,8 @@ def cmd_use(argv):
       say(f"{rid} is experimental: kept for trying, and not recommended for any machine")
     elif recipe.get("retired"):
       say(f"{rid} is retired: no longer offered or recommended, and kept so a setup of it keeps working")
-  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu, allow_shorter=args.ctx is None)
+  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu, allow_shorter=args.ctx is None,
+                                                                  runtime=catalog.runtimes.get(catalog.recipes[rid]["runtime"]))
   if roomy is not variant:
     context = f" with a {roomy['ctx']:,}-token context" if roomy.get("ctx") != variant.get("ctx") else ""
     say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of GPU memory. "
@@ -5745,7 +5775,7 @@ def add_clip_lengths(record, catalog, profile, pending=None):
   A model on its way down still holds its memory until its unit is gone, and one being set up
   holds it from the start, before its setup is saved. A GPU that shares the machine's RAM is
   bounded by that too: the RAM left once the desktop's reserve and the other models' peaks are
-  taken."""
+  taken. A model split across cards holds its share of its peak on each."""
   pending = pending or {}
   manifest_of = lambda rid: pending.get(rid) or load_model(rid)
   def gpu_of(manifest):
@@ -5754,8 +5784,8 @@ def add_clip_lengths(record, catalog, profile, pending=None):
     except LocalError:
       return None
     # A pair's entry is this machine's own GPU, with its memory per node: the same card.
-    family = next((single for single, pair in PAIR_FAMILIES.items() if pair == gpu["family"]), gpu["family"])
-    return gpu, (family, gpu.get("render_node", ""), gpu.get("sysfs", ""))
+    single = lambda family: next((one for one, pair in PAIR_FAMILIES.items() if pair == family), family)
+    return gpu, tuple((single(card["family"]), card.get("render_node", ""), card.get("sysfs", "")) for card in gpu_cards(gpu))
   holding = {}
   for rid, model in record["models"].items():
     loaded = rid in pending or model["unit"] in ("active", "activating", "deactivating", "removing")
@@ -5769,17 +5799,18 @@ def add_clip_lengths(record, catalog, profile, pending=None):
     found = gpu_of(manifest) if model.get("kind") == "video" and recipe.get("video") and manifest else None
     if not found:
       continue
-    gpu, card = found
+    gpu, cards = found
+    mine = set(cards)
     others = {other_id: held for other_id, held in holding.items() if other_id != rid}
-    room = gpu["memory_gib"] - sum(peak_gpu for other_card, peak_gpu, _ in others.values() if other_card == card)
+    room = gpu["memory_gib"] - sum(peak_gpu * len(mine.intersection(theirs)) / len(theirs) for theirs, peak_gpu, _ in others.values())
     if gpu.get("unified"):
       room = min(room, profile["ram_gib"] + _uma_vram_gib(gpu) - RESERVE_GIB - sum(peak_ram for _, _, peak_ram in others.values()))
     elif gpu.get("vendor") == "nvidia":
       _, gpu_free = free_memory(gpu)
       managed_used = sum(
         gib(held_vram_bytes(cg))
-        for mid, (other_card, _, _) in holding.items()
-        if other_card == card and (cg := unit_props(mid, "ControlGroup").get("ControlGroup"))
+        for mid, (theirs, _, _) in holding.items()
+        if mine.intersection(theirs) and (cg := unit_props(mid, "ControlGroup").get("ControlGroup"))
       )
       overhead = max(0.0, gpu["memory_gib"] - gpu_free - managed_used)
       room = max(0.0, room - overhead)
@@ -6768,8 +6799,8 @@ def settings_plan(args, catalog, profile):
   pinned = pinned_card(profile, {**manifest, "pin": pin})
   if pinned:
     gpu = pinned
-  elif pool and runtime_supports(runtime, pool):
-    gpu = pool
+  elif pool and card_pool(profile, gpu, runtime):
+    gpu = card_pool(profile, gpu, runtime)
   base = base_variant(manifest)
   shape = model_shape(rid, manifest)
   default = recipe_settings(recipe, runtime, base)
