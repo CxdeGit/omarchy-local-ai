@@ -58,8 +58,10 @@ Nothing starts a fleet on its own: not login, and not an agent asking for more w
 The plan is made against what runs now: a model outside the fleet keeps its memory, and the
 preview names it when it's in the way. Each model, largest first, goes on the card it fits most
 snugly, so the biggest gaps stay whole for what's left. A display's card keeps 1.5 GiB for the
-desktop, and a busy card (a game) gets nothing. Each member is pinned to its card and given the
-preset's settings. If a start fails, the models this start started are stopped again, so a
+desktop, and a busy card (a game) gets nothing. Cards are numbered as the kernel numbers them, GPU 1
+for `/dev/dri/card1`. Each member is pinned to its card and given the preset's settings, and a card
+holding members stays awake until they stop, rather than moving them out of its VRAM between
+requests. If a start fails, the models this start started are stopped again, so a
 half-started fleet never holds memory.
 
 One fleet runs at a time; `omarchy models fleet stop` stops its models.

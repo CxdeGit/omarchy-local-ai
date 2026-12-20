@@ -762,13 +762,29 @@ def pinned_card(profile, manifest):
   return next((card for card in (pool["cards"] if pool else []) if card_id(card) == pin), None)
 
 
+def drm_card_number(card):
+  """The N of the card's /dev/dri/cardN, which the kernel and GPU tools number it by; else None."""
+  device = card_device_dir(card)
+  if not device:
+    return None
+  try:
+    names = os.listdir(os.path.join(device, "drm"))
+  except OSError:
+    return None
+  numbers = [int(name[4:]) for name in names if re.fullmatch(r"card\d+", name)]
+  return min(numbers) if numbers else None
+
+
 def gpu_numbers(profile, gpu):
-  """The numbers of the cards a GPU entry runs on, counting this machine's GPUs in the order
-  they're found, from 0: [1] for the second card, [0, 1] for both. Empty with only one GPU."""
-  singles = [card_id(card) for card in single_cards(profile)]
+  """The numbers of the cards a GPU entry runs on: [1] for card1, [0, 1] for both. They're the
+  kernel's, as GPU tools show them, where every card has one; else this machine's GPUs counted
+  from 0 in the order they're found. Empty with only one GPU."""
+  singles = single_cards(profile)
   if len(singles) < 2:
     return []
-  return [singles.index(card_id(card)) for card in gpu_cards(gpu) if card_id(card) in singles]
+  drm = [drm_card_number(card) for card in singles]
+  numbers = {card_id(card): number for card, number in zip(singles, drm if None not in drm else range(len(singles)))}
+  return [numbers[card_id(card)] for card in gpu_cards(gpu) if card_id(card) in numbers]
 
 
 def model_gpu(profile, manifest):
@@ -6115,7 +6131,47 @@ def write_status(catalog, profile, transitions=None, pending=None, publish=True)
       sync_pi_extension()
     except OSError:
       pass
+    keep_cards_awake(profile, [rid for rid, model in record["models"].items() if model["unit"] in ("active", "activating", "deactivating")])
     return record
+
+
+def keep_cards_awake(profile, running):
+  """A discrete AMD card with no display runtime-suspends seconds after its last job, and the
+  driver moves its VRAM out to system RAM, and back at the next request: a model on it waits on
+  that copy after every pause. A card a model runs on is held awake until the last one there
+  stops, where system/70-omarchy-local-ai-gpu-awake.rules lets the engine; a card someone else
+  set is left as it is."""
+  held = set()
+  for rid in running:
+    manifest = load_model(rid)
+    if manifest:
+      with contextlib.suppress(LocalError):
+        held |= {card_id(card) for card in gpu_cards(model_gpu(profile, manifest))}
+  path = os.path.join(state_dir(), "awake-cards.json")
+  try:
+    ours = set(json.loads(_read(path, "[]")))
+  except ValueError:
+    ours = set()
+  kept = set(ours)
+  for card in single_cards(profile):
+    if card.get("vendor") != "amd" or card.get("unified") or not card.get("sysfs"):
+      continue
+    control = os.path.join(card["sysfs"], "power", "control")
+    now = _read(control)
+    try:
+      if card_id(card) in held and now == "auto":
+        with open(control, "w") as handle:
+          handle.write("on")
+        kept.add(control)
+      elif card_id(card) not in held and control in ours:
+        if now == "on":
+          with open(control, "w") as handle:
+            handle.write("auto")
+        kept.discard(control)
+    except OSError:
+      continue
+  if kept != ours:
+    write_atomic(path, json.dumps(sorted(kept)) + "\n")
 
 
 def _nvidia_compute_vram_bytes(pids, device=None):
@@ -7162,14 +7218,19 @@ def cmd_fleet(argv):
     unavailable = fleet_unavailable(profile)
     fleet = load_fleet()
     if fleet:
-      fleet["members"] = [dict(member, running=unit_active(member["id"])) for member in fleet["members"]]
+      # A member's number is its pinned card's now, which the start's may no longer be.
+      pins = {member["id"]: pinned_card(profile, load_model(member["id"]) or {}) for member in fleet["members"]}
+      fleet["members"] = [dict(member, running=unit_active(member["id"]),
+                               gpu=card_number(profile, pins[member["id"]]) if pins[member["id"]] else member["gpu"])
+                          for member in fleet["members"]]
     presets = [] if unavailable else [fleet_plan(catalog, profile, preset, probe=False) for preset in catalog.fleets.get("fleet", [])]
     if args.json:
       print(json.dumps({"available": not unavailable, "reason": unavailable, "running": fleet,
                         "specs": catalog.fleets.get("fleet", []), "presets": presets, "custom": load_custom_fleet(),
                         "models": [] if unavailable else fleet_models(catalog, profile),
-                        "gpus": [{"gpu": card_number(profile, card), "memory_gib": card["memory_gib"],
-                                  "display": discrete_gpu(card) and drives_display(card)} for card in fleet_cards(profile)]}, indent=2))
+                        "gpus": sorted(({"gpu": card_number(profile, card), "memory_gib": card["memory_gib"],
+                                         "display": discrete_gpu(card) and drives_display(card)} for card in fleet_cards(profile)),
+                                       key=lambda card: card["gpu"])}, indent=2))
       return 0
     if fleet:
       say(f"Running: {fleet['name']}")

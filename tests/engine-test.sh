@@ -898,6 +898,27 @@ check("a fleet needs its recipes set up first", not fleet_missing["fits"] and fl
 check("a model's GPUs are numbered in the order the machine's are found, and not at all with one",
       a.gpu_numbers(rx_profile, rx_b) == [1] and a.gpu_numbers(rx_profile, rx_pair) == [0, 1]
       and a.gpu_numbers({"gpus": [rx_a]}, rx_a) == [])
+with tempfile.TemporaryDirectory() as sysfs:
+  for name, card in (("a", "card1"), ("b", "card0")):
+    os.makedirs(os.path.join(sysfs, name, "drm", card))
+    os.makedirs(os.path.join(sysfs, name, "power"))
+  drm_a, drm_b = dict(rx_a, sysfs=os.path.join(sysfs, "a")), dict(rx_b, sysfs=os.path.join(sysfs, "b"))
+  drm_profile = {"gpus": [drm_a, drm_b] + a.combined_gpus([drm_a, drm_b])}
+  check("with every card's DRM number known, a GPU is numbered as the kernel numbers it",
+        a.gpu_numbers(drm_profile, drm_a) == [1] and a.gpu_numbers(drm_profile, drm_b) == [0])
+  control = lambda name: os.path.join(sysfs, name, "power", "control")
+  def awake(running, controls):
+    for name, value in controls.items():
+      with open(control(name), "w") as handle:
+        handle.write(value)
+    with patch.object(a, "load_model", side_effect=lambda rid: {"gpu": "amd-gfx1201"}), \
+         patch.object(a, "model_gpu", side_effect=lambda profile, manifest: drm_b):
+      a.keep_cards_awake(drm_profile, running)
+    return {name: a._read(control(name)) for name in controls}
+  check("a card a model runs on is held awake, and the other left to suspend",
+        awake(["worker"], {"a": "auto", "b": "auto"}) == {"a": "auto", "b": "on"})
+  check("the card is let suspend again once its last model stops", awake([], {"a": "auto", "b": "on"}) == {"a": "auto", "b": "auto"})
+  check("a card held awake by someone else stays as they set it", awake([], {"a": "on", "b": "on"}) == {"a": "on", "b": "on"})
 placed_manifest = {"gpu": "amd-gfx1201", "placement": ["/dev/dri/renderD129"]}
 check("a model is found on the cards it last started on",
       a.model_gpu(rx_profile, placed_manifest)["render_node"] == "/dev/dri/renderD129"
