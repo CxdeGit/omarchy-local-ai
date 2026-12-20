@@ -54,10 +54,12 @@ peak_gpu_gib = 28
 # For 32 GB: measured on a 32 GB XPS 16 (Arc B390) and 32 GB TUXEDO (Strix Point) running the
 # Omarchy desktop with a 38K-token prompt: 19.6-19.8 GiB at load (2.8-3.0 GiB min available)
 # with default F16 KV cache and DFlash2 at 131K context, within a 32 GB laptop's ~22.5 GiB budget.
+# llama.cpp's cache of other conversations is off: by default it takes up to 8 GiB, and five 20K-token ones took 5.7.
 [[variant]]
 ctx = 131072
 peak_ram_gib = 22
 peak_gpu_gib = 21
+args = ["--cache-ram", "0"]
 
 # For a 16 GB discrete card: the IQ3_S weights, vision projector and DFlash2 drafter all in its
 # VRAM, with a q8_0 KV cache for 64K context. Measured on an RX 9060 XT (16 GB, desktop on the
