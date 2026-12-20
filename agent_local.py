@@ -744,6 +744,15 @@ def place(profile, manifest, variant=None, catalog=None, probe=True):
   return max(tight, key=lambda item: item[1])[0] if tight else gpu
 
 
+def gpu_numbers(profile, gpu):
+  """The numbers of the cards a GPU entry runs on, counting this machine's GPUs in the order
+  they're found, from 0: [1] for the second card, [0, 1] for both. Empty with only one GPU."""
+  singles = [card_id(card) for card in profile["gpus"] if not card.get("cards") and not card.get("nodes")]
+  if len(singles) < 2:
+    return []
+  return [singles.index(card_id(card)) for card in gpu_cards(gpu) if card_id(card) in singles]
+
+
 def model_gpu(profile, manifest):
   """The GPU a model runs on as last started: the cards place() chose, else the one it was set up for."""
   gpu = choose_gpu(profile, manifest.get("gpu")) if manifest.get("gpu") else choose_gpu(profile)
@@ -5743,6 +5752,8 @@ def model_record(rid, manifest, profile, catalog=None):
     "kind": recipe_kind(recipe),
     **({"voice_languages": recipe.get("voice_languages", ["en"])} if recipe_kind(recipe) == "voice" else {}),
     "memory_kind": memory_kind,
+    # The GPUs it's loaded on, by number, while it runs on a machine with several.
+    "gpus": gpu_numbers(profile, placed_gpu) if placed_gpu and unit in ("active", "activating", "deactivating") else [],
     # An image model that edits by instruction.
     "edit": bool(recipe.get("edit")),
     **({"vocals": bool(recipe.get("vocals", True))} if recipe_kind(recipe) == "music" else {}),

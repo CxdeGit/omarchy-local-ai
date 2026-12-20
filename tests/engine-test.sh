@@ -821,6 +821,9 @@ with patch.object(a, "free_memory", side_effect=lambda gpu: (20.0, 20.0)), patch
 check("where the recipe was measured on both cards, the faster one is chosen", faster["family"] == "amd-gfx1100", faster["family"])
 check("a status write's fit skips sampling how busy the cards are",
       placed(8, {"/dev/dri/renderD128": 12, "/dev/dri/renderD129": 15.9}, busy={"/dev/dri/renderD129": 90}, display="", probe=False) == ["/dev/dri/renderD129"])
+check("a model's GPUs are numbered in the order the machine's are found, and not at all with one",
+      a.gpu_numbers(rx_profile, rx_b) == [1] and a.gpu_numbers(rx_profile, rx_pair) == [0, 1]
+      and a.gpu_numbers({"gpus": [rx_a]}, rx_a) == [])
 placed_manifest = {"gpu": "amd-gfx1201", "placement": ["/dev/dri/renderD129"]}
 check("a model is found on the cards it last started on",
       a.model_gpu(rx_profile, placed_manifest)["render_node"] == "/dev/dri/renderD129"
