@@ -821,6 +821,31 @@ with patch.object(a, "free_memory", side_effect=lambda gpu: (20.0, 20.0)), patch
 check("where the recipe was measured on both cards, the faster one is chosen", faster["family"] == "amd-gfx1100", faster["family"])
 check("a status write's fit skips sampling how busy the cards are",
       placed(8, {"/dev/dri/renderD128": 12, "/dev/dri/renderD129": 15.9}, busy={"/dev/dri/renderD129": 90}, display="", probe=False) == ["/dev/dri/renderD129"])
+with patch.object(a, "free_memory", side_effect=lambda gpu: (20.0, 15.9)), patch.object(a, "drives_display", return_value=False), \
+     patch.object(a, "card_busy_percent", return_value=0):
+  pin_manifest = {"gpu": "amd-gfx1201", "runtime": split_rt, "recipe": {}, "variant": {"peak_ram_gib": 4, "peak_gpu_gib": 8}}
+  pinned_to_a = a.place(rx_profile, dict(pin_manifest, pin=a.card_id(rx_a)), catalog=SimpleNamespace())
+  stale_pin = a.place(rx_profile, dict(pin_manifest, pin="/dev/dri/renderD199"), catalog=SimpleNamespace())
+  unpinned = a.place(rx_profile, pin_manifest, catalog=SimpleNamespace())
+check("a model pinned to a card starts on it, even the display's, ahead of the automatic choice",
+      pinned_to_a["render_node"] == "/dev/dri/renderD128", str(pinned_to_a))
+check("a pin to a card that's gone leaves the choice to placement",
+      stale_pin is unpinned and a.pinned_card(rx_profile, dict(pin_manifest, pin="/dev/dri/renderD199")) is None)
+fleet_original = {"recipe_id": "worker", "runtime_id": "llamacpp", "gpu": "amd-gfx1201", "fileset": "new", "image": "img:2",
+                  "variant": {"ctx": 32768, "peak_gpu_gib": 7}, "recipe": {"name": "Worker"}, "runtime": {"image": "img:2"},
+                  "roles": {}, "pin": "/dev/dri/renderD128", "placement": ["/dev/dri/renderD128"]}
+fleet_copy = {"recipe_id": "worker-copy-2", "copy_of": "worker", "copy_number": 2, "fileset": "old", "image": "img:1",
+              "pin": "/dev/dri/renderD129", "placement": ["/dev/dri/renderD129"], "variant": {"ctx": 8192}}
+synced = a.synced_copy(fleet_copy, fleet_original, SimpleNamespace())
+check("a copy follows its original's setup and keeps its own id, number, pin and placement",
+      synced["fileset"] == "new" and synced["image"] == "img:2" and synced["variant"] == fleet_original["variant"]
+      and synced["recipe_id"] == "worker-copy-2" and synced["copy_of"] == "worker" and synced["copy_number"] == 2
+      and synced["pin"] == "/dev/dri/renderD129" and synced["placement"] == ["/dev/dri/renderD129"], str(synced))
+with patch.object(a, "load_model", side_effect={"worker-copy-2": fleet_copy, "worker": fleet_original}.get), \
+     patch.object(a, "known_models", return_value=["worker", "worker-copy-2"]):
+  check("a copy runs from its original's weights, and is found among its copies",
+        a.weights_id("worker-copy-2") == "worker" and a.weights_id("worker") == "worker"
+        and a.copies_of("worker") == ["worker-copy-2"] and a.copies_of("worker-copy-2") == [])
 check("a model's GPUs are numbered in the order the machine's are found, and not at all with one",
       a.gpu_numbers(rx_profile, rx_b) == [1] and a.gpu_numbers(rx_profile, rx_pair) == [0, 1]
       and a.gpu_numbers({"gpus": [rx_a]}, rx_a) == [])
