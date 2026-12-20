@@ -38,12 +38,12 @@ peak_gpu_gib = 25
 # prompt and a 2048x1536 image (3,108 tokens, 22 s): 21.6 GiB at load in 11 s (1.4 GiB min
 # available during bench) with q8_0 KV cache and embedded MTP at 131K context, within a 32 GB
 # laptop's 22.9 GiB GPU-addressable limit. That leaves no room for llama.cpp's cache of other conversations, which
-# otherwise takes up to 8 GiB.
+# otherwise takes up to 8 GiB, and eight saved points in the conversation instead of 32 save another GiB.
 [[variant]]
 ctx = 131072
 peak_ram_gib = 22
 peak_gpu_gib = 22
-args = ["--cache-ram", "0"]
+args = ["--cache-ram", "0", "--ctx-checkpoints", "8"]
 
 # Qwen4's recommended thinking-mode defaults.
 [sampling]

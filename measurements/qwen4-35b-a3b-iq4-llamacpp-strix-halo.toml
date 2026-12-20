@@ -1,10 +1,10 @@
 recipe = "qwen4-35b-a3b-iq4-llamacpp"
 measured_at = "2026-12-20"
-image = "ghcr.io/omacom/omarchy-local-ai/llamacpp@sha256:4b6936b55504b1dbfb41c0322a03e5b90593f80ea54230be9beb7377f7160352"
+image = "ghcr.io/omacom/omarchy-local-ai/llamacpp@sha256:a863f5bd4849cf86ed6d0488970d82ff61e4b40d19c20f5abd2c3cca2db28045"
 ctx = 65536
-load_seconds = 6.0
+load_seconds = 4.0
 fileset = "1c7cc47b112cd230"
-method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed. Over a separate 18-request conversation that grew to about 40K tokens, with earlier messages edited and another conversation in between, and four images, the sampled joint peak of GTT, VRAM and the container's anonymous and kernel memory was 21.59 GiB, against 21.36 without prompt caching, and every answer was right either way."
+method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed. Over a separate 18-request conversation that grew to about 40K tokens, with earlier messages edited and another conversation in between, and four images, the sampled joint peak of GTT, VRAM and the container's anonymous and kernel memory was 21.52 GiB, and every answer was right."
 
 [machine]
 platform = "x86"
@@ -16,32 +16,32 @@ cpu = "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S"
 
 [memory]
 observed_at_load_gib = 20.6
-min_available_during_bench_gib = 96.3
+min_available_during_bench_gib = 96.2
 total_gib = 124.9
 
 [short]
 prompt_tokens = 52
-completion_tokens = 147
-ttft_s = 0.31
-prefill_tok_s = 166.5
-decode_tok_s = 60.7
-total_s = 2.72
+completion_tokens = 152
+ttft_s = 0.25
+prefill_tok_s = 207.9
+decode_tok_s = 57.7
+total_s = 2.87
 
 [long]
 prompt_tokens = 31716
 completion_tokens = 512
-ttft_s = 27.26
-prefill_tok_s = 1163.6
-decode_tok_s = 61.4
-total_s = 35.58
+ttft_s = 30.45
+prefill_tok_s = 1041.5
+decode_tok_s = 57.8
+total_s = 39.29
 
 [edit]
 prompt_tokens = 2317
 completion_tokens = 512
-ttft_s = 1.94
-prefill_tok_s = 1191.4
-decode_tok_s = 293.5
-total_s = 3.69
+ttft_s = 1.98
+prefill_tok_s = 1168.6
+decode_tok_s = 402.0
+total_s = 3.25
 
 [[artifacts]]
 repo = "unsloth/Qwen4-35B-A3B-GGUF"
