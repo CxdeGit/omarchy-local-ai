@@ -1,6 +1,6 @@
 recipe = "qwen3.8-flash-next-tensorfold"
-measured_at = "2026-12-18"
-image = "ghcr.io/omacom/omarchy-local-ai/tensorfold@sha256:1e05049d7e9ac92eab4f191862a875a8d740d78ee17365c9e9add1de09b6692b"
+measured_at = "2026-12-20"
+image = "ghcr.io/omacom/omarchy-local-ai/tensorfold@sha256:bc21ec213dfbc69fd2cddb9abfb451582f4458c45f1821c9c40b18c4cc05ecf4"
 ctx = 262144
 load_seconds = 88.0
 fileset = "e7759ea18ac20345"
@@ -16,33 +16,33 @@ cpu = "Cortex-X925 + Cortex-A725"
 gpu_driver = "620.85.02"
 
 [memory]
-observed_at_load_gib = 72.9
-min_available_during_bench_gib = 39.2
+observed_at_load_gib = 72.1
+min_available_during_bench_gib = 38.9
 total_gib = 121.9
 
 [short]
 prompt_tokens = 41
 completion_tokens = 45
-ttft_s = 0.11
-prefill_tok_s = 357.4
-decode_tok_s = 108.5
+ttft_s = 0.12
+prefill_tok_s = 356.4
+decode_tok_s = 107.5
 total_s = 0.52
 
 [long]
 prompt_tokens = 31705
 completion_tokens = 512
-ttft_s = 17.03
-prefill_tok_s = 1861.2
-decode_tok_s = 63.4
-total_s = 25.1
+ttft_s = 17.14
+prefill_tok_s = 1850.0
+decode_tok_s = 63.2
+total_s = 25.22
 
 [edit]
 prompt_tokens = 2306
 completion_tokens = 512
-ttft_s = 1.21
-prefill_tok_s = 1907.6
-decode_tok_s = 332.4
-total_s = 2.75
+ttft_s = 1.22
+prefill_tok_s = 1890.8
+decode_tok_s = 332.1
+total_s = 2.76
 
 [[artifacts]]
 repo = "TensorFold/Qwen3.8-Flash-Next-MLX-4bit-MTP"

@@ -1,8 +1,8 @@
 recipe = "qwen3.8-27b-tensorfold"
-measured_at = "2026-12-18"
-image = "ghcr.io/omacom/omarchy-local-ai/tensorfold@sha256:1e05049d7e9ac92eab4f191862a875a8d740d78ee17365c9e9add1de09b6692b"
+measured_at = "2026-12-20"
+image = "ghcr.io/omacom/omarchy-local-ai/tensorfold@sha256:bc21ec213dfbc69fd2cddb9abfb451582f4458c45f1821c9c40b18c4cc05ecf4"
 ctx = 262144
-load_seconds = 54.0
+load_seconds = 56.0
 fileset = "dab67b7a287bcf57"
 method = "tools/bench: 2 warmups (a 128-token reply, a ~4K-token prompt from the corpus tail), then a short prompt, a ~32K-token prompt from bench/context.txt and a code-copying edit of bench/edit.py.txt, temperature 0, enable_thinking false, 512 tokens out, streamed"
 
@@ -16,33 +16,33 @@ cpu = "Cortex-X925 + Cortex-A725"
 gpu_driver = "620.85.02"
 
 [memory]
-observed_at_load_gib = 69.6
-min_available_during_bench_gib = 44.5
+observed_at_load_gib = 70.0
+min_available_during_bench_gib = 45.1
 total_gib = 121.9
 
 [short]
 prompt_tokens = 41
 completion_tokens = 99
 ttft_s = 0.1
-prefill_tok_s = 408.4
-decode_tok_s = 64.5
+prefill_tok_s = 403.4
+decode_tok_s = 64.6
 total_s = 1.62
 
 [long]
 prompt_tokens = 31705
 completion_tokens = 512
-ttft_s = 24.33
-prefill_tok_s = 1302.9
-decode_tok_s = 53.4
-total_s = 33.91
+ttft_s = 24.74
+prefill_tok_s = 1281.3
+decode_tok_s = 53.8
+total_s = 34.24
 
 [edit]
 prompt_tokens = 2306
 completion_tokens = 512
-ttft_s = 1.68
-prefill_tok_s = 1375.3
-decode_tok_s = 442.5
-total_s = 2.83
+ttft_s = 1.69
+prefill_tok_s = 1368.4
+decode_tok_s = 442.4
+total_s = 2.84
 
 [[artifacts]]
 repo = "TensorFold/Qwen3.8-27B-MLX-4bit"
