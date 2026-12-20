@@ -1117,6 +1117,25 @@ def validate_runtime(rid, runtime, root=None):
       errors.append(f"{where}.compute_caps: only applies to NVIDIA runtimes using cdi-nvidia")
   if "arch" in runtime and runtime["arch"] not in ("x86_64", "aarch64"):
     errors.append(f"{where}.arch: must be x86_64 or aarch64")
+  settings = runtime.get("settings", {})
+  if not isinstance(settings, dict):
+    errors.append(f"{where}.settings: must be a table")
+    settings = {}
+  for name, mapping in settings.items():
+    if name not in SETTING_VALUES:
+      errors.append(f"{where}.settings.{name}: not a setting ({', '.join(SETTING_VALUES)})")
+      continue
+    if not isinstance(mapping, dict) or set(mapping) - {"args", "replaces", "values", "default"}:
+      errors.append(f"{where}.settings.{name}: must have args, values and default, and may have replaces")
+      continue
+    flags = mapping.get("args", []) + mapping.get("replaces", []) if isinstance(mapping.get("args"), list) and isinstance(mapping.get("replaces", []), list) else None
+    if not mapping.get("args") or flags is None or not all(isinstance(flag, str) and ARG_RE.match(flag) for flag in flags):
+      errors.append(f"{where}.settings.{name}: args and replaces must be lists of flags, args not empty")
+    values = mapping.get("values")
+    if not isinstance(values, list) or not values or not all(value in SETTING_VALUES[name] for value in values):
+      errors.append(f"{where}.settings.{name}.values: must list some of {', '.join(SETTING_VALUES[name])}")
+    elif mapping.get("default") not in SETTING_VALUES[name]:
+      errors.append(f"{where}.settings.{name}.default: must be one of {', '.join(SETTING_VALUES[name])}")
   if "split_cards" in runtime:
     if not isinstance(runtime["split_cards"], bool):
       errors.append(f"{where}.split_cards: must be true or false")
@@ -2787,6 +2806,233 @@ def _quote(value):
   return f'"{escaped}"'
 
 
+# ---------------------------------------------------------------- user settings
+#
+# A text model's context, KV cache type and flash attention can be chosen per model where its
+# runtime says how (its `settings` table; context goes through the ctx input). The model then runs
+# a variant of its own, with memory estimated from the recipe's measured variants: the cache grows
+# with context at the rate two measured contexts of the same setup show, or, with one, at what the
+# model file's attention shape gives.
+
+CONTEXT_SIZES = (8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576)
+# Bytes per cached value: llama.cpp's q8_0, q5_1, q5_0, q4_1 and q4_0 blocks hold 32 values each.
+KV_CACHE_BYTES = {"f32": 4.0, "f16": 2.0, "bf16": 2.0, "q8_0": 34 / 32, "q5_1": 24 / 32, "q5_0": 22 / 32, "q4_1": 20 / 32, "q4_0": 18 / 32}
+FLASH_ATTN_VALUES = ("on", "off", "auto")
+SETTING_VALUES = {"kv_cache": tuple(KV_CACHE_BYTES), "flash_attn": FLASH_ATTN_VALUES}
+# Added to an estimate that grows past the measured variant it starts from.
+ESTIMATE_MARGIN_GIB = 0.5
+# llama.cpp's physical batch when a recipe doesn't set one.
+DEFAULT_UBATCH = 512
+GGUF_SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
+
+
+def gguf_metadata(path):
+  """A GGUF file's metadata, without its arrays of strings (the tokenizer's vocabulary)."""
+  meta = {}
+  with open(path, "rb") as handle:
+    if handle.read(4) != b"GGUF":
+      raise LocalError(f"{os.path.basename(path)} isn't a GGUF file")
+    version, _, count = struct.unpack("<IQQ", handle.read(20))
+    if version < 2:
+      raise LocalError(f"{os.path.basename(path)} is GGUF version {version}, older than 2")
+
+    def string():
+      size, = struct.unpack("<Q", handle.read(8))
+      return handle.read(size).decode("utf-8", "replace")
+
+    def value(kind):
+      if kind == 8:
+        return string()
+      if kind == 9:
+        inner, size = struct.unpack("<IQ", handle.read(12))
+        if inner == 8:
+          for _ in range(size):
+            length, = struct.unpack("<Q", handle.read(8))
+            handle.seek(length, os.SEEK_CUR)
+          return None
+        if inner not in GGUF_SCALARS:
+          raise LocalError(f"{os.path.basename(path)} has a nested array in its metadata")
+        fmt = GGUF_SCALARS[inner]
+        return list(struct.unpack(f"<{size}{fmt}", handle.read(struct.calcsize(fmt) * size)))
+      if kind not in GGUF_SCALARS:
+        raise LocalError(f"{os.path.basename(path)} has metadata of unknown type {kind}")
+      fmt = "<" + GGUF_SCALARS[kind]
+      return struct.unpack(fmt, handle.read(struct.calcsize(fmt)))[0]
+
+    for _ in range(count):
+      key = string()
+      kind, = struct.unpack("<I", handle.read(4))
+      meta[key] = value(kind)
+  return meta
+
+
+def attention_shape(meta):
+  """What a model's KV cache and attention scores take per token, from its GGUF metadata: its query
+  heads, the key and value heads summed over the layers that cache them, their widths, and the
+  longest context it was trained for. None when the metadata doesn't say."""
+  arch = meta.get("general.architecture")
+  get = lambda key: meta.get(f"{arch}.{key}")
+  layers, heads, kv_heads = get("block_count"), get("attention.head_count"), get("attention.head_count_kv")
+  if not arch or not layers or not heads:
+    return None
+  heads = max(heads) if isinstance(heads, list) else heads
+  if isinstance(kv_heads, list):
+    cached = sum(kv_heads)
+  else:
+    cached = (kv_heads or heads) * layers
+    # A hybrid model caches keys only in its attention layers, one in every interval.
+    if get("full_attention_interval"):
+      cached //= get("full_attention_interval")
+  width = get("embedding_length")
+  key_length = get("attention.key_length") or (width // heads if width else None)
+  if not key_length or not cached:
+    return None
+  return {"heads": heads, "kv_heads": cached, "key_length": key_length,
+          "value_length": get("attention.value_length") or key_length, "context_length": get("context_length")}
+
+
+def model_shape(rid, manifest):
+  """The attention shape of a model that's set up, read from its model file once and kept."""
+  if "attention_shape" in manifest:
+    return manifest["attention_shape"]
+  model = manifest.get("roles", {}).get("model", "")
+  shape = None
+  if model.endswith(".gguf"):
+    with contextlib.suppress(OSError, LocalError, struct.error):
+      shape = attention_shape(gguf_metadata(os.path.join(fileset_dir(rid, manifest["fileset"]), model)))
+  return shape
+
+
+def arg_value(argv, flags):
+  """The value the last of `flags` takes in argv, or None."""
+  value = None
+  for index, part in enumerate(argv[:-1]):
+    if part in flags:
+      value = argv[index + 1]
+  return value
+
+
+def without_args(argv, flags):
+  """argv without `flags` and the value each takes."""
+  kept, skip = [], False
+  for part in argv:
+    if skip:
+      skip = False
+    elif part in flags:
+      skip = True
+    else:
+      kept.append(part)
+  return kept
+
+
+def setting_flags(mapping):
+  return mapping["args"] + mapping.get("replaces", [])
+
+
+def recipe_settings(recipe, runtime, variant):
+  """What the recipe runs with for each setting its runtime has: its context, and the value its
+  server arguments give, else the runtime's default."""
+  argv = recipe.get("server", {}).get("args", []) + variant.get("args", [])
+  values = {"ctx": variant.get("ctx")}
+  for name, mapping in runtime.get("settings", {}).items():
+    values[name] = arg_value(argv, setting_flags(mapping)) or mapping["default"]
+  return values
+
+
+def settings_configurable(recipe, runtime):
+  return recipe_kind(recipe) == "text" and not runtime.get("pair") and "ctx" in runtime.get("inputs", {})
+
+
+def setting_options(recipe, runtime, base, shape):
+  """The values each setting can take for this model: contexts up to the longest it was trained
+  for (else its longest measured), and the runtime's values, flash attention off only when the
+  model file says what its attention scores take without it."""
+  measured = sorted({v["ctx"] for v in recipe.get("variant", []) if v.get("ctx") and discrete_variant(v) == discrete_variant(base)})
+  longest = (shape or {}).get("context_length") or max(measured or [base.get("ctx") or 0])
+  options = {"ctx": sorted({size for size in CONTEXT_SIZES if size <= longest} | set(measured))}
+  for name, mapping in runtime.get("settings", {}).items():
+    values = list(mapping["values"])
+    if name == "flash_attn" and not shape:
+      values = [v for v in values if v != "off"] or values
+    options[name] = values
+  return options
+
+
+def kv_gib_per_token(recipe, base, shape, kv_cache):
+  """GiB one token of context takes, with the recipe's own KV cache type: the slope between the
+  base variant and the nearest other measured context of the same setup, else the model file's
+  key and value widths. None when neither says."""
+  peers = [v for v in recipe.get("variant", [])
+           if v.get("ctx") and base.get("ctx") and v["ctx"] != base["ctx"]
+           and discrete_variant(v) == discrete_variant(base) and v.get("args") == base.get("args")]
+  if peers:
+    peer = min(peers, key=lambda v: abs(v["ctx"] - base["ctx"]))
+    slope = (peer["peak_gpu_gib"] - base["peak_gpu_gib"]) / (peer["ctx"] - base["ctx"])
+    if slope > 0:
+      return slope
+  if shape:
+    return shape["kv_heads"] * (shape["key_length"] + shape["value_length"]) * KV_CACHE_BYTES[kv_cache] / 2**30
+  return None
+
+
+def attention_scores_gib(recipe, variant_args, shape, ctx, flash_attn):
+  """What attention scores take without flash attention: one batch of queries against the whole
+  context, in f32, for every head. Flash attention computes them in tiles instead."""
+  if flash_attn != "off" or not shape:
+    return 0.0
+  ubatch = arg_value(recipe.get("server", {}).get("args", []) + variant_args, ("--ubatch-size", "-ub"))
+  return int(ubatch or DEFAULT_UBATCH) * ctx * shape["heads"] * 4 / 2**30
+
+
+def apply_settings(recipe, runtime, base, settings, shape):
+  """The variant a model runs with `settings` over its measured `base`, its memory estimated.
+  `settings` holds what the user chose; whatever matches the recipe falls away, and with nothing
+  left the base variant is returned as it is."""
+  if not settings:
+    return base
+  if not settings_configurable(recipe, runtime):
+    raise LocalError("This model's settings can't be changed")
+  default = recipe_settings(recipe, runtime, base)
+  options = setting_options(recipe, runtime, base, shape)
+  chosen = dict(default)
+  for name, value in settings.items():
+    if name not in options:
+      raise LocalError(f"This model has no {name} setting")
+    if value not in options[name]:
+      raise LocalError(f"{name} can't be {value} for this model (choose from {', '.join(str(v) for v in options[name])})")
+    chosen[name] = value
+  if chosen.get("flash_attn") == "off" and chosen.get("kv_cache") not in (None, "f32", "f16", "bf16"):
+    raise LocalError("A quantized KV cache needs flash attention on")
+  if chosen == default:
+    return base
+  # Settings a measured variant of the same setup runs with take its measurement.
+  for variant in recipe.get("variant", []):
+    if discrete_variant(variant) == discrete_variant(base) and recipe_settings(recipe, runtime, variant) == chosen:
+      return variant
+  ctx = chosen["ctx"]
+  per_token = kv_gib_per_token(recipe, base, shape, default.get("kv_cache", "f16"))
+  if per_token is None:
+    raise LocalError("Can't estimate this model's memory at another setting: it has one measured context and no model file metadata")
+  scale = KV_CACHE_BYTES[chosen["kv_cache"]] / KV_CACHE_BYTES[default["kv_cache"]] if "kv_cache" in chosen else 1.0
+  args = base.get("args", [])
+  fixed = base["peak_gpu_gib"] - per_token * base["ctx"] - attention_scores_gib(recipe, args, shape, base["ctx"], default.get("flash_attn"))
+  peak_gpu = max(0.5, fixed + per_token * scale * ctx + attention_scores_gib(recipe, args, shape, ctx, chosen.get("flash_attn")))
+  if peak_gpu > base["peak_gpu_gib"]:
+    peak_gpu += ESTIMATE_MARGIN_GIB
+  # A variant sized for unified memory counts the GPU's share as RAM, so it moves with it.
+  peak_ram = base["peak_ram_gib"] if discrete_variant(base) else max(0.5, base["peak_ram_gib"] + peak_gpu - base["peak_gpu_gib"])
+  overrides = {name: value for name, value in chosen.items() if name != "ctx" and value != default[name]}
+  variant = dict(base, ctx=ctx, peak_gpu_gib=math.ceil(peak_gpu * 10) / 10, peak_ram_gib=math.ceil(peak_ram * 10) / 10, estimated=True)
+  if overrides:
+    variant["settings"] = overrides
+  return variant
+
+
+def base_variant(manifest):
+  """The measured variant a model was set up with, under any settings of the user's."""
+  return manifest.get("base_variant") or manifest["variant"]
+
+
 def server_invocation(runtime, recipe, variant, roles, rid):
   """Returns (entrypoint, argv, env) with the key as KEY_PLACEHOLDER when it's an argument."""
   inputs = runtime["inputs"]
@@ -2832,6 +3078,13 @@ def server_invocation(runtime, recipe, variant, roles, rid):
       env[mapping["env"]] = value
   argv += recipe.get("server", {}).get("args", [])
   argv += variant.get("args", [])
+  for name, value in variant.get("settings", {}).items():
+    mapping = runtime.get("settings", {}).get(name)
+    if mapping is None:
+      raise LocalError(f"Runtime has no {name} setting")
+    argv = without_args(argv, setting_flags(mapping))
+    for flag in mapping["args"]:
+      argv += [flag, value]
   entrypoint = None
   if KEY_PLACEHOLDER in argv:
     script = f'a=(); for x in "$@"; do [[ $x == {KEY_PLACEHOLDER} ]] && x=${KEY_ENV}; a+=("$x"); done; exec "${{a[@]}}"'
@@ -5148,6 +5401,15 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
   if variant != compatibility(catalog, rid, profile, gpu, variant.get("ctx"))[0]:
     # Set up for the room the card had: kept, so the larger variant isn't offered as an update.
     manifest["variant_for_room"] = True
+  # The settings chosen for an earlier setup carry over to this one.
+  settings = (load_model(rid) or {}).get("settings")
+  if settings and settings_configurable(recipe, runtime):
+    shape = model_shape(rid, manifest)
+    try:
+      variant = apply_settings(recipe, runtime, variant, settings, shape)
+      manifest.update(variant=variant, base_variant=manifest["variant"], settings=settings, attention_shape=shape)
+    except LocalError as error:
+      say(f"Dropping its settings: {error}")
   if runtime.get("pair"):
     pair_setup(rid, manifest, runtime, profile["pair"])
   _, _, _, skipped = server_invocation(runtime, recipe, variant, roles, rid)
@@ -5324,7 +5586,7 @@ def add_clip_lengths(record, catalog, profile, pending=None):
     model["max_seconds"] = clip_seconds(recipe["video"], manifest["variant"]["peak_gpu_gib"], room)
 
 
-def model_record(rid, manifest, profile):
+def model_record(rid, manifest, profile, catalog=None):
   props = unit_props(rid, "ActiveState", "SubState", "Result", "InactiveExitTimestamp", "ActiveExitTimestamp", "StateChangeTimestamp")
   unit = props.get("ActiveState", "inactive") or "inactive"
   # A removal in progress outranks the unit's own state, which passes
@@ -5379,6 +5641,10 @@ def model_record(rid, manifest, profile):
     "image": manifest["image"],
     # Null for an image model, which has no context.
     "ctx": manifest["variant"].get("ctx"),
+    # Whether `settings` can change its context, KV cache and flash attention, and what was changed.
+    "configurable": settings_configurable(recipe, settings_runtime(manifest, catalog) if catalog else manifest["runtime"]),
+    "settings": manifest.get("settings") or {},
+    "estimated": bool(manifest["variant"].get("estimated")),
     "unit": unit,
     "sub_state": props.get("SubState", ""),
     "result": props.get("Result", ""),
@@ -5409,12 +5675,14 @@ def pending_update(manifest, catalog, profile):
       return None
     gpu = choose_gpu(profile, manifest["gpu"])
     # The context it was set up with stays the user's choice.
-    variant, _ = compatibility(catalog, rid, profile, gpu, manifest["variant"].get("ctx"))
+    base = base_variant(manifest)
+    variant, _ = compatibility(catalog, rid, profile, gpu, base.get("ctx"))
     if variant is None:
       return None
     # A variant set up for the room the card had stays while the recipe still lists it.
-    if manifest.get("variant_for_room") and manifest["variant"] in recipe.get("variant", []):
-      variant = manifest["variant"]
+    if manifest.get("variant_for_room") and base in recipe.get("variant", []):
+      variant = base
+    variant = apply_settings(recipe, runtime, variant, manifest.get("settings"), manifest.get("attention_shape"))
     change = {
       # By digest: an image that only moved to another name is the same image.
       "image": runtime["image"].rpartition("@")[2] != manifest["image"].rpartition("@")[2],
@@ -5570,7 +5838,7 @@ def updating(rid):
 
 
 def status_record(catalog, profile):
-  models = {rid: model_record(rid, load_model(rid), profile) for rid in known_models()}
+  models = {rid: model_record(rid, load_model(rid), profile, catalog) for rid in known_models()}
   # A model runs as the recipe it was set up from, but its maker's mark
   # follows the catalog, so a recipe that gains a vendor marks the models
   # already set up from it.
@@ -5640,7 +5908,7 @@ def write_status(catalog, profile, transitions=None, pending=None, publish=True)
     now = int(time.time() * 1000)
     for rid, manifest in (pending or {}).items():
       previous = load_model(rid) or {}
-      record["models"][rid] = model_record(rid, {**manifest, "observed": previous.get("observed")}, profile)
+      record["models"][rid] = model_record(rid, {**manifest, "observed": previous.get("observed")}, profile, catalog)
       # The setup being started is the catalog's, and an update stays one while it loads.
       record["models"][rid].update(update_fields(rid, manifest, catalog, profile))
     for rid, unit in (transitions or {}).items():
@@ -5900,7 +6168,7 @@ def cmd_update(argv):
           continue
         was_running = unit_active(rid)
         default = _read(os.path.join(state_dir(), "last"))
-        ctx = manifest["variant"].get("ctx")
+        ctx = base_variant(manifest).get("ctx")
         code = cmd_use([rid, "--gpu", manifest["gpu"]] + (["--ctx", str(ctx)] if ctx else []))
         if code == 0 and not was_running and unit_active(rid):
           code = cmd_stop([rid])
@@ -6150,6 +6418,101 @@ def _start(args, catalog, profile):
   write_atomic(model_manifest_path(rid), json.dumps(manifest, indent=2) + "\n")
   write_status(catalog, profile)
   say(f"Started {rid} at {endpoint(rid)}")
+  return 0
+
+
+def settings_runtime(manifest, catalog):
+  """A model's runtime with its settings. A setup from before its runtime had settings takes them
+  from the catalog while the image is the same."""
+  runtime = manifest["runtime"]
+  current = catalog.runtimes.get(manifest["runtime_id"]) or {}
+  if "settings" not in runtime and current.get("image") == runtime.get("image") and current.get("settings"):
+    return dict(runtime, settings=current["settings"])
+  return runtime
+
+
+def settings_estimate(manifest, variant, profile, gpu):
+  ok, reason = fits(variant, profile, gpu)
+  return {"ctx": variant.get("ctx"), "peak_gpu_gib": variant["peak_gpu_gib"], "peak_ram_gib": variant["peak_ram_gib"],
+          "estimated": bool(variant.get("estimated")), "fits": ok, "reason": reason}
+
+
+def cmd_settings(argv):
+  """Show or choose a text model's context, KV cache type and flash attention. A change is saved
+  with the model and, when it runs, restarts it with them; --dry-run only estimates."""
+  parser = argparse.ArgumentParser(prog="omarchy models settings")
+  parser.add_argument("recipe", help="the model")
+  parser.add_argument("--ctx", type=int, help="context window, in tokens")
+  parser.add_argument("--kv-cache", help="KV cache type, such as f16, q8_0 or q4_0")
+  parser.add_argument("--flash-attn", help="flash attention: on or off")
+  parser.add_argument("--reset", action="store_true", help="go back to the recipe's own settings")
+  parser.add_argument("--dry-run", action="store_true", help="estimate the memory the settings take, changing nothing")
+  parser.add_argument("--json", action="store_true")
+  args = parser.parse_args(argv)
+  catalog = load_catalog()
+  profile = machine_profile()
+  manifest = resolve_model(args.recipe)
+  rid = manifest["recipe_id"]
+  recipe, runtime = manifest["recipe"], manifest["runtime"]
+  runtime = settings_runtime(manifest, catalog)
+  if not settings_configurable(recipe, runtime):
+    raise LocalError(f"{rid}'s settings can't be changed")
+  gpu = choose_gpu(profile, manifest["gpu"])
+  base = base_variant(manifest)
+  shape = model_shape(rid, manifest)
+  default = recipe_settings(recipe, runtime, base)
+  saved = {} if args.reset else dict(manifest.get("settings") or {})
+  for name, value in (("ctx", args.ctx), ("kv_cache", args.kv_cache), ("flash_attn", args.flash_attn)):
+    if value is not None:
+      saved[name] = value
+  saved = {name: value for name, value in saved.items() if value != default.get(name)}
+  variant = apply_settings(recipe, runtime, base, saved, shape)
+  options = setting_options(recipe, runtime, base, shape)
+  chosen = {**default, **saved}
+  by_ctx = []
+  for ctx in options["ctx"]:
+    with contextlib.suppress(LocalError):
+      by_ctx.append(settings_estimate(manifest, apply_settings(recipe, runtime, base, dict(saved, ctx=ctx), shape), profile, gpu))
+  estimate = settings_estimate(manifest, variant, profile, gpu)
+  changed = variant != manifest["variant"] or saved != (manifest.get("settings") or {})
+  apply = changed and not args.dry_run
+  if apply and not estimate["fits"]:
+    raise LocalError(f"{rid} can't run with these settings here: {estimate['reason']}")
+  if apply:
+    with Lock():
+      manifest = resolve_model(rid)
+      manifest.update(runtime=runtime, variant=variant, attention_shape=shape)
+      for key, value in (("base_variant", base if saved else None), ("settings", saved or None)):
+        if value is None:
+          manifest.pop(key, None)
+        else:
+          manifest[key] = value
+      write_unit_files(rid, render_container(rid, recipe, runtime, variant, manifest["roles"], gpu, manifest["fileset"]))
+      write_atomic(model_manifest_path(rid), json.dumps(manifest, indent=2) + "\n")
+      running = unit_active(rid)
+      if running:
+        say(f"Restarting {rid} with its new settings")
+        stop_unit(rid)
+        write_status(catalog, profile)
+        _start(argparse.Namespace(recipe=rid, make_room=False), catalog, profile)
+      else:
+        write_status(catalog, profile)
+  if args.json:
+    print(json.dumps({"recipe": rid, "settings": chosen, "default": default, "options": options,
+                      "estimate": estimate, "by_ctx": by_ctx, "memory_kind": "vram" if discrete_gpu(gpu) else "ram",
+                      "applied": apply}, indent=2))
+    return 0
+  kinds = {"ctx": "context", "kv_cache": "KV cache", "flash_attn": "flash attention"}
+  for name, value in chosen.items():
+    mark = "" if name not in saved else f" (recipe: {default[name]})"
+    say(f"{kinds[name]:<16} {value:,}{mark}" if name == "ctx" else f"{kinds[name]:<16} {value}{mark}")
+  memory = f"{estimate['peak_gpu_gib']:g} GiB GPU, {estimate['peak_ram_gib']:g} GiB RAM"
+  say(f"{'memory':<16} {'about ' if estimate['estimated'] else ''}{memory}" + ("" if estimate["fits"] else f" — {estimate['reason']}"))
+  asked = args.reset or any(value is not None for value in (args.ctx, args.kv_cache, args.flash_attn))
+  if asked and not changed:
+    say("Nothing changed")
+  elif apply:
+    say(f"Saved {rid}'s settings")
   return 0
 
 
@@ -8159,6 +8522,7 @@ COMMANDS = {
   "stop": cmd_stop,
   "hold": cmd_hold,
   "update": cmd_update,
+  "settings": cmd_settings,
   "remove": cmd_remove,
   "share": cmd_share,
   "network": cmd_network,
@@ -8188,6 +8552,7 @@ SUMMARIES = {
   "stop": "Stop a model, or every running one",
   "hold": "Hold models as in use until standard input closes",
   "update": "Update a model that's set up to the catalog's runtime, weights and settings",
+  "settings": "Show or choose a text model's context, KV cache type and flash attention",
   "remove": "Remove a model's weights, manifests and unused image",
   "share": "Share a model with the other machines on your tailnet, or stop with --off",
   "network": "List the models shared on your tailnet, including hosts that are offline",

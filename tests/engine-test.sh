@@ -832,6 +832,82 @@ check("NVIDIA cards of different families pool when the runtime's kernels cover 
       len(nv_mixed) == 1 and nv_mixed[0]["family"] == "nvidia-rtx4090+nvidia-rtx5090" and nv_mixed[0]["memory_gib"] == 55.84
       and a.runtime_supports(dict(nv_split, compute_caps=["8.9", "12.0+"]), nv_mixed[0])
       and not a.runtime_supports(dict(nv_split, compute_caps=["8.9"]), nv_mixed[0]), str(nv_mixed))
+
+# User settings: a model file's attention shape, estimates from measured variants, and the server's flags.
+def gguf_bytes(entries):
+  import struct as st
+  text = lambda s: st.pack("<Q", len(s.encode())) + s.encode()
+  out = b"GGUF" + st.pack("<IQQ", 3, 0, len(entries))
+  for key, kind, value in entries:
+    out += text(key) + st.pack("<I", kind)
+    if kind == 8:
+      out += text(value)
+    elif kind == 9:
+      inner, items = value
+      out += st.pack("<IQ", inner, len(items))
+      out += b"".join(text(item) for item in items) if inner == 8 else st.pack(f"<{len(items)}I", *items)
+    else:
+      out += st.pack("<I", value)
+  return out
+gguf_path = Path(os.environ["HOME"]) / "model.gguf"
+gguf_path.write_bytes(gguf_bytes([
+  ("general.architecture", 8, "qwen"), ("tokenizer.ggml.tokens", 9, (8, ["a", "bb", "ccc"])),
+  ("qwen.block_count", 4, 4), ("qwen.attention.head_count", 4, 16), ("qwen.attention.head_count_kv", 9, (4, [2, 0, 2, 0])),
+  ("qwen.attention.key_length", 4, 128), ("qwen.context_length", 4, 262144)]))
+shape = a.attention_shape(a.gguf_metadata(str(gguf_path)))
+check("a GGUF file's attention shape skips its vocabulary and sums KV heads over the layers that cache them",
+      shape == {"heads": 16, "kv_heads": 4, "key_length": 128, "value_length": 128, "context_length": 262144}, str(shape))
+gguf_path.write_bytes(gguf_bytes([("general.architecture", 8, "hyb"), ("hyb.block_count", 4, 40), ("hyb.attention.head_count", 4, 16),
+                                  ("hyb.attention.head_count_kv", 4, 2), ("hyb.embedding_length", 4, 2048), ("hyb.full_attention_interval", 4, 4)]))
+check("a hybrid model caches keys only in its attention layers, and key width falls back to the embedding's share",
+      a.attention_shape(a.gguf_metadata(str(gguf_path))) == {"heads": 16, "kv_heads": 20, "key_length": 128, "value_length": 128, "context_length": None})
+raises("a file that isn't GGUF is refused", lambda: (gguf_path.write_bytes(b"nope" + bytes(20)), a.gguf_metadata(str(gguf_path))), "isn't a GGUF file")
+
+set_rt = tomllib.loads((Path(os.environ["ENGINE_ROOT"]) / "runtimes/llamacpp.toml").read_text())
+set_recipe = {"kind": "text", "server": {"args": ["--ubatch-size", "1024", "--flash-attn", "on", "-ctk", "q8_0", "-ctv", "q8_0"]},
+              "variant": [{"ctx": 262144, "peak_ram_gib": 26, "peak_gpu_gib": 25}, {"ctx": 131072, "peak_ram_gib": 22, "peak_gpu_gib": 22}]}
+set_base = set_recipe["variant"][1]
+set_shape = {"heads": 16, "kv_heads": 20, "key_length": 256, "value_length": 256, "context_length": 1048576}
+check("a recipe's own settings are read from its flags, aliases included",
+      a.recipe_settings(set_recipe, set_rt, set_base) == {"ctx": 131072, "kv_cache": "q8_0", "flash_attn": "on"})
+check("settings that match the recipe keep its measured variant, and a measured context takes its measurement",
+      a.apply_settings(set_recipe, set_rt, set_base, {"kv_cache": "q8_0"}, set_shape) is set_base
+      and a.apply_settings(set_recipe, set_rt, set_base, {"ctx": 262144}, set_shape) is set_recipe["variant"][0])
+half = a.apply_settings(set_recipe, set_rt, set_base, {"ctx": 65536}, set_shape)
+check("a shorter context is estimated from the slope between measured contexts, with no margin as it shrinks",
+      half["ctx"] == 65536 and half["peak_gpu_gib"] == 20.5 and half["peak_ram_gib"] == 20.5 and half["estimated"] and "settings" not in half, str(half))
+f16 = a.apply_settings(set_recipe, set_rt, set_base, {"kv_cache": "f16"}, set_shape)
+check("a wider KV cache scales the context's share by bytes per value, plus a margin as it grows",
+      f16["peak_gpu_gib"] == 25.2 and f16["settings"] == {"kv_cache": "f16"}, str(f16))
+no_fa = a.apply_settings(set_recipe, set_rt, set_base, {"ctx": 32768, "kv_cache": "f16", "flash_attn": "off"}, set_shape)
+check("flash attention off adds the attention scores of one batch against the whole context",
+      no_fa["peak_gpu_gib"] == 23.0 and no_fa["settings"] == {"kv_cache": "f16", "flash_attn": "off"}, str(no_fa))
+raises("a quantized KV cache needs flash attention", lambda: a.apply_settings(set_recipe, set_rt, set_base, {"flash_attn": "off"}, set_shape), "needs flash attention on")
+raises("a setting outside the runtime's values is refused", lambda: a.apply_settings(set_recipe, set_rt, set_base, {"kv_cache": "q5_1"}, set_shape), "can't be q5_1")
+raises("a context past what the model was trained for is refused", lambda: a.apply_settings(set_recipe, set_rt, set_base, {"ctx": 2097152}, set_shape), "can't be 2097152")
+check("without the model file, flash attention off isn't offered and contexts stop at the longest measured",
+      a.setting_options(set_recipe, set_rt, set_base, None) == {"ctx": [8192, 16384, 32768, 65536, 131072, 262144], "kv_cache": ["f16", "q8_0", "q4_0"], "flash_attn": ["on"]})
+one_variant = dict(set_recipe, variant=[set_base])
+check("one measured context estimates from the model file's key and value widths",
+      a.apply_settings(one_variant, set_rt, set_base, {"ctx": 65536}, set_shape)["peak_gpu_gib"] == 21.4)
+raises("one measured context and no model file can't be estimated", lambda: a.apply_settings(one_variant, set_rt, set_base, {"ctx": 65536}, None), "Can't estimate")
+raises("an image model's settings can't change", lambda: a.apply_settings(dict(set_recipe, kind="image"), set_rt, set_base, {"ctx": 65536}, set_shape), "can't be changed")
+_, set_argv, _, _ = a.server_invocation(set_rt, set_recipe, f16, {"model": "m.gguf"}, "set-model")
+check("the server runs with the chosen flags in place of the recipe's, aliases removed",
+      "-ctk" not in set_argv and "-ctv" not in set_argv and set_argv[-4:] == ["--cache-type-k", "f16", "--cache-type-v", "f16"]
+      and a.arg_value(set_argv, ("--flash-attn",)) == "on" and a.arg_value(set_argv, ("--ctx-size",)) == "131072", str(set_argv))
+set_errors = a.validate_runtime("set", dict(runtime, settings={"kv_cache": {"args": ["--cache-type-k"], "values": ["q2_k"], "default": "f16"},
+                                                               "speed": {"args": ["--fast"], "values": ["on"], "default": "on"},
+                                                               "flash_attn": {"args": [], "values": ["on"], "default": "off"}}))
+check("validate_runtime checks each setting's name, flags, values and default",
+      any("settings.kv_cache.values" in e for e in set_errors) and any("settings.speed: not a setting" in e for e in set_errors)
+      and any("settings.flash_attn: args and replaces" in e for e in set_errors), str(set_errors))
+old_rt = {k: v for k, v in set_rt.items() if k != "settings"}
+old_manifest = {"runtime_id": "set", "runtime": old_rt}
+check("a setup from before its runtime had settings takes the catalog's while the image is the same",
+      a.settings_runtime(old_manifest, SimpleNamespace(runtimes={"set": set_rt}))["settings"] == set_rt["settings"]
+      and "settings" not in a.settings_runtime(old_manifest, SimpleNamespace(runtimes={"set": dict(set_rt, image="other")}))
+      and "settings" not in a.settings_runtime(old_manifest, SimpleNamespace(runtimes={})))
 check("NVIDIA cards never pool with AMD or Intel ones",
       [g["family"] for g in a.combined_gpus([rx_a, nv_cards[1], nv_cards[2]])] == ["nvidia-rtx4090+nvidia-rtx5090"]
       and a.combined_gpus([rx_a, nv_cards[1]]) == [])
@@ -2086,7 +2162,7 @@ check("a full status rewrite keeps the setup's row", listed["models"]["fresh"]["
 # Set up before their recipes named a maker, both models' manifests carry none.
 marked = SimpleNamespace(version="test", best={"class": []}, recipes={"flux": {"vendor": "bfl"}, "plain": {}})
 with patch.object(a, "known_models", return_value=["flux", "plain"]), patch.object(a, "installing_models", return_value=[]), \
-     patch.object(a, "load_model", return_value={}), patch.object(a, "model_record", side_effect=lambda rid, manifest, profile: {"vendor": ""}):
+     patch.object(a, "load_model", return_value={}), patch.object(a, "model_record", side_effect=lambda rid, manifest, profile, catalog=None: {"vendor": ""}):
   vendors = {rid: row["vendor"] for rid, row in a.status_record(marked, profile)["models"].items()}
 check("a model set up before its recipe named a maker shows the catalog's mark", vendors == {"flux": "bfl", "plain": ""}, json.dumps(vendors))
 with patch.object(a, "known_models", return_value=["current"]), patch.object(a, "unit_props", return_value={}), patch.object(a, "free_memory", return_value=(64, 48)):
