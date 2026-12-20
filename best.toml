@@ -25,13 +25,13 @@ recipes = ["inkling-2-mini-llamacpp", "qwen4-35b-a3b-iq4-llamacpp"]
 images = ["flux2-klein-4b-sdcpp", "z-image-turbo-sdcpp"]
 music = ["ace-step-1.5-turbo-acestep"]
 
-# 128 and 192 GB get Flash Next first with Inkling 2 Mini as the fast secondary option (192 GB inherits
-# from 128 GB). At 64 GB Inkling 2 Mini leads: on Gufo 0.39 with DFlash2 and two sessions it loads in
-# 33.6 GiB with a 256K window. Qwen4 35B-A3B follows, with a 4 GiB prompt cache to fit beside the desktop.
+# From 64 GB Muse Glimmer 1.5 leads (192 GB inherits from 128 GB). On the 64 GB Framework Desktop it scored 88.7 on the
+# coding evals at 9.3 minutes a build, with none out of time. Inkling 2 Mini scored 87.2 at 29.6 minutes there and Qwen4
+# 86.6 at 12.0; Flash Next scored 79.2 on the 192 GB ZBook, at 14.0 minutes with four builds out of time.
 [[class]]
 gpu = "amd-strix-halo"
 ram_class = 128
-recipes = ["qwen3.8-flash-next-gufo", "inkling-2-mini-gufo"]
+recipes = ["muse-glimmer-1.5-30b-llamacpp", "qwen3.8-flash-next-gufo", "inkling-2-mini-gufo"]
 
 # Voice-track quality on the 192 GB ZBook favors Inkling (91.5 against Flash Next's 88.2).
 [[class]]
@@ -42,9 +42,9 @@ voice_brains = ["inkling-2-mini-gufo"]
 [[class]]
 gpu = "amd-strix-halo"
 ram_class = 64
-recipes = ["inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
+recipes = ["muse-glimmer-1.5-30b-llamacpp", "inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
 # On the 64 GB Framework Desktop, Inkling scored 91.4 and Qwen4 scored 88.8 on the voice track.
-# Qwen4 reaches its first clause in 0.70 s against Inkling's 2.35 s.
+# Qwen4 reaches its first clause in 0.70 s against Inkling's 2.35 s. Glimmer takes 14.2 s, so it is left out.
 voice_brains = ["inkling-2-mini-gufo", "qwen4-35b-a3b-gufo"]
 videos = ["minimax-h3-sdcpp"]
 # Edda uses ROCm. Supertonic 3 INT8 synthesizes Danish on the CPU.
