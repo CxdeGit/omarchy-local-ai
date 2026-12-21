@@ -25,12 +25,11 @@ model = "Qwen4-35B-A3B-NVFP4.basalt"
 
 # Basalt places what the card has free: the experts that do not fit stay in 17.5 GB of page-locked RAM, computed by the
 # CPU, and the ones a conversation uses are copied onto the card as room allows, so it fills what is free rather than
-# stopping at these peaks. That tier holds RAM whatever the card: the unit peaked at 32.0 to 32.3 GiB in all three runs
-# below, so a machine needs 48 GB of RAM. The variants have the same context and RAM, so they are tried in this order,
-# largest first. Measured on a Razer Blade 18 (RTX 5090 Laptop 24 GB, desktop on the Intel iGPU): 22.6 GiB VRAM peak,
-# decoding 380 tok/s on a short prompt, 313 after a 31.7K-token prompt read at 7,970 tok/s, and 691 on a code edit.
-# The smaller cards' figures and the RAM peaks come from a local build of the same commit without the Inkling patch,
-# which the published image matched within noise on the full card.
+# stopping at these peaks. That tier holds RAM whatever the card, so a machine
+# needs 48 GB of RAM. The variants have the same context and RAM, so they are tried in this order,
+# largest first. Measured on a Razer Blade 18 (RTX 5090 Laptop 24 GB, desktop on the Intel iGPU): 21.8 GiB VRAM peak,
+# decoding 349 tok/s on a short prompt, 308 after a 31.7K-token prompt read at 9,339 tok/s, and 772 on a code edit.
+# The RAM peaks and the smaller cards' figures are from Basalt 0.6.2, which held more RAM than 0.10.0 does.
 [[variant]]
 ctx = 262144
 peak_ram_gib = 33
