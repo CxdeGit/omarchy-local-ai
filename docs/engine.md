@@ -41,6 +41,8 @@ song, `/props` lists every model a song takes; for Stable Audio 3's sa3-server (
 (`api = "voice"`), `/props` lists all four required model parts: speech-to-text (`stt`),
 text-to-speech (`tts`), voice activity detection (`vad`) and turn detection (`turn`).
 A recognition-only Voice runtime (`api = "voice-recognition"`) needs STT, VAD and turn detection. Its `/props` response lists an empty `tts_languages` array and no TTS model. A localized recommendation needs a recognition measurement for its exact image and GPU.
+
+When sending a language hint directly to the runtime, use the code advertised by `stt_languages` in `/props`. The catalog's Filipino locale is `fil`, and the published Whisper runtimes advertise `tl`. The Omarchy Voice client maps the locale to the advertised spelling.
 A failed activation stops
 the new unit and restores that recipe's previous unit and running state.
 
@@ -94,7 +96,7 @@ class's list in `best.toml`
 in order; `use best` alone lists each kind's pick for this machine and sets nothing up. It checks that the runtime runs on the GPU and that the recipe fits, and
 chooses the largest fitting context, and at the same context the variant with the larger memory peak that fits.
 An empty list ends inheritance from smaller memory classes for that kind.
-Fit goes by a card's size, so on a discrete GPU that something else shares, such as the desktop it drives, `use` then checks what the card can give: its free VRAM and what running local models hold. Where the chosen variant needs more, it sets up the next one at the same context that fits that room, and the manifest keeps it (`variant_for_room`) so the larger variant isn't offered as an update.
+Fit goes by a card's size, so `use` also checks how much VRAM a shared discrete GPU can give it, counting free VRAM and what running local models hold. It uses the largest context that fits that room. With `--ctx`, it only considers variants at the requested context. The manifest keeps the selected context and records smaller variants at the same context with `variant_for_room` so the update action respects the original setup.
 A GPU class is its family, except that the N1x (`nvidia-n1x`) shares the GB10's (`nvidia-gb10`): the same
 chip, so what either can run depends only on memory. Discrete NVIDIA GPUs are detected through `nvidia-smi` on non-unified platforms and report free VRAM from the driver; an AMD GPU with 4 GiB or more of VRAM is a discrete card, judged by its VRAM alone (what spills into GTT runs from system RAM, too slow to count), with free VRAM from sysfs and the VRAM a model holds from its processes' fdinfo. An Intel Arc card on xe (any xe device but integrated graphics at 00:02.0) is one too: xe gives its VRAM size and use only through its memory-region query (`DRM_XE_DEVICE_QUERY_MEM_REGIONS`), which needs no privilege, and a model's share from `drm-resident-vram0` in fdinfo. A variant whose `peak_ram_gib` is below its `peak_gpu_gib` is sized for a discrete card's own VRAM: unified GPUs, whose GPU memory is RAM, never pick it, and a discrete GPU prefers it at the same context; unified AMD iGPUs with fewer than 8 Compute Units (such as 2-CU display iGPUs like the Radeon 610M) are excluded. When a machine has multiple GPUs, pairs outrank single nodes and discrete GPUs outrank integrated ones regardless of GTT size. Measurements keep the family they ran on. `use <recipe>` supports `--ctx`, `--gpu`,
 `--seed`. Two questions decide which recipes a machine is offered (`list`'s `available`): whether
@@ -102,7 +104,9 @@ the runtime's image works on the GPU (its `gpus`) and whether a variant fits the
 RAM. A measurement on the machine's class is not needed; it gives the panel speeds to show, and
 `best.toml`, kept by hand and only for measured classes, decides what is recommended. Admission
 also checks current free RAM and GPU memory. Static fit reserves 8 GiB for the desktop.
-Experimental variants sized for N1x laptops can set `n1x_desktop_reserve_gib` for the Linux-visible RAM left after firmware reservations.
+Variants sized for N1x laptops can set `n1x_desktop_reserve_gib` for the Linux-visible RAM left after firmware reservations. Regular recipes need an N1x measurement and must reserve at least 6 GiB when they set this field. Experimental recipes can set a smaller positive reserve.
+
+The 32 GB RTX Spark class recommends Qwen4 35B-A3B IQ3_XXS first for text and Voice replies, with Inkling 2 Mini IQ3_S at 64K as the alternative. The measured 128K Qwen4 preset leaves 6.39 GiB outside the model on the capped N1x. The Voice first-clause timing in `best.toml` was measured at 32K for Qwen4.
 
 Qwen4 35B-A3B IQ3_S at 64K leaves about 3 GiB for the desktop on a 32 GB RTX Spark N1x. To try this preset, run `omarchy models use qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64`.
 
@@ -344,4 +348,4 @@ for the long prompt. For an image model it times a warmup and three 1024×1024 i
 at its peak. Measurements remain catalog evidence; the benchmark tool
 and prompt corpus do not need to be installed.
 
-Voice uses `--voice-fleurs` with a local parquet test split for end-of-utterance latency and recognition error. The benchmark uses WER for alphabetic locales and CER for Japanese, Korean and Mandarin. For a recipe that speaks, use `--voice-replies` and the pinned language classifier with `--voice-language-id-cache`. With both inputs, the benchmark also transcribes the complete rendered replies to measure round-trip error.
+Voice uses `--voice-fleurs` with a local parquet test split for end-of-utterance latency and recognition error. The benchmark uses CER for Japanese, Korean, Mandarin and Thai, and WER for the other locales. For a recipe that speaks, use `--voice-replies` and the pinned language classifier with `--voice-language-id-cache`. With both inputs, the benchmark also transcribes the complete rendered replies to measure round-trip error. Localized recommendations require the pinned recognition record, and spoken recipes also require complete-reply language ID and round-trip results. The original English and Danish spoken records use their earlier evidence. Use `listening_note` to record when the maintainer heard a default or that it is awaiting a listen. Round-trip error measures intelligibility through that recognizer.

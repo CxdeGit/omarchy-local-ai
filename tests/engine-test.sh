@@ -264,38 +264,98 @@ check("an N1x laptop has a unified NVIDIA GPU of its own family", n1x["ram_class
 spark = dict(recipe, hardware=[{"gpu": "nvidia-gb10", "measured": "measurements/model.toml"}])
 check("an N1x runs what a GB10 with the same memory runs", a.runtime_supports(dict(runtime, gpus=["nvidia-gb10"]), n1x["gpus"][0]) and a.match_class({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128)]}, n1x, n1x["gpus"][0]) is not None)
 check("best treats the N1x and GB10 as one class", any("same selectors" in e for e in a.validate_best({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128, recipes=["spark"]), dict(entry, gpu="nvidia-n1x", ram_class=128, recipes=["spark"])]}, {"spark": spark})))
+spark_48 = dict(entry, gpu="nvidia-gb10", ram_class=48, recipes=["spark"])
+check("best accepts the 48 GB RTX Spark class", not a.validate_best({"class": [spark_48]}, {"spark": spark}))
 bounded_spark_catalog = a.load_catalog()
-spark_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
+spark_48_picks = {
+    "recipes": "muse-glimmer-1.5-30b-basalt-cuda",
+    "voice_brains": "muse-glimmer-1.5-30b-basalt-cuda",
+    "images": "flux2-klein-4b-sdcpp-cuda",
+    "videos": "minimax-h3-sdcpp-cuda-bounded",
+    "music": "ace-step-1.5-turbo-acestep-cuda",
+}
+with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
+     patch.object(a, "nvidia_gpus", return_value=[]), patch.object(a, "cached_pair", return_value=None), \
+     patch.object(a.platform, "machine", return_value="aarch64"), \
+     patch.object(a, "meminfo", return_value={"MemTotal": 43_494_088 * 1024}):
+  for spark_platform in ("aarch64-n1x", "aarch64-gb10", "x86"):
+    with patch.object(a, "platform_name", return_value=spark_platform):
+      capped_spark = a.machine_profile()
+      with patch.object(a, "meminfo", return_value={"MemTotal": 60_315_896 * 1024}):
+        stock_spark = a.machine_profile()
+    if spark_platform == "x86":
+      check("other platforms still classify 41.48 GiB of visible RAM as 64 GB", capped_spark["ram_class"] == 64)
+      continue
+    check(f"{spark_platform} classifies 41.48 GiB visible as 48 GB", capped_spark["ram_class"] == 48)
+    for field, recipe_id in spark_48_picks.items():
+      check(f"{spark_platform} selects the 48 GB Spark pick for {field}",
+            a.resolve_best(bounded_spark_catalog, capped_spark, field=field)[0] == recipe_id)
+    for spark_profile in (capped_spark, stock_spark):
+      check(f"{spark_platform} retains the GPU Danish voice at {spark_profile['ram_class']} GB",
+            a.resolve_best(bounded_spark_catalog, spark_profile, field="voice", language="da")[0] == "edda-supertonic-voice-gb10")
+    check(f"{spark_platform} retains the 64 GB text and video picks at 57.52 GiB visible",
+          stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "muse-glimmer-1.5-30b-basalt-cuda"
+          and a.resolve_best(bounded_spark_catalog, stock_spark, field="videos")[0] == "minimax-h3-sdcpp-cuda")
+    voice_pick, voice_variant, _, _ = a.resolve_best(bounded_spark_catalog, stock_spark, field="voice_brains")
+    check(f"{spark_platform} selects Glimmer's 262K Voice preset at 57.52 GiB visible",
+          voice_pick == "muse-glimmer-1.5-30b-basalt-cuda" and voice_variant["ctx"] == 262144
+          and voice_variant["peak_ram_gib"] == 24)
+    check(f"{spark_platform} offers Glimmer, then Inkling and Qwen4, for Voice at 64 GB",
+          a.voice_brain_recommendations(bounded_spark_catalog, stock_spark)
+          == ["muse-glimmer-1.5-30b-basalt-cuda", "inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"])
+spark_qwen = "qwen4-35b-a3b-iq3xxs-llamacpp-cuda-arm64"
+experimental_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
 spark_inkling = "inkling-2-mini-iq3s-llamacpp-cuda-arm64"
-with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
-     patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
+with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
      patch.object(a, "cached_pair", return_value=None), \
-     patch.object(a, "meminfo", return_value={"MemTotal": 26_723_024 * 1024}):
-  bounded_n1x = a.machine_profile()
+     patch.object(a.platform, "machine", return_value="aarch64"):
+  with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
+       patch.object(a, "meminfo", return_value={"MemTotal": 26_661_776 * 1024}):
+    bounded_n1x = a.machine_profile()
+  with patch.object(a, "platform_name", return_value="aarch64-gb10"), \
+       patch.object(a, "meminfo", return_value={"MemTotal": 30 * 2**30}):
+    bounded_gb10 = a.machine_profile()
 bounded_gpu = bounded_n1x["gpus"][0]
+for image_id, image_peak in (("flux2-klein-4b-sdcpp-cuda", 14.30), ("z-image-turbo-sdcpp-cuda", 15.65)):
+  image_variant, _ = a.pick_variant(bounded_spark_catalog.recipes[image_id], bounded_n1x, bounded_gpu)
+  check(f"{image_id} budgets for its 48 GB measured peak and still fits the 32 GB capped N1x",
+        image_variant is not None and image_variant["peak_ram_gib"] >= image_peak)
 with patch.object(a.platform, "machine", return_value="aarch64"):
-  inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x)
-  voice_picks = a.voice_brain_recommendations(bounded_spark_catalog, bounded_n1x)
+  for spark_profile in (bounded_n1x, bounded_gb10):
+    for field in ("recipes", "voice_brains"):
+      pick, picked_variant, skipped, spark_gpu = a.resolve_best(bounded_spark_catalog, spark_profile, field=field)
+      check(f"{spark_profile['platform']} selects 128K Qwen4 for {field}",
+            pick == spark_qwen and picked_variant["ctx"] == 131072,
+            f"Selected {pick} at {picked_variant['ctx']} tokens on {spark_gpu['family']}, skipped {skipped!r}")
+    check(f"{spark_profile['platform']} keeps Inkling as the second Voice-brain pick",
+          a.voice_brain_recommendations(bounded_spark_catalog, spark_profile) == [spark_qwen, spark_inkling])
+  inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x, ctx=65536)
+  trial_variant, _ = a.compatibility(bounded_spark_catalog, experimental_qwen, bounded_n1x, bounded_gpu)
   spark_rows = {row["id"]: row for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x, experimental=True)}
-  default_spark_ids = {row["id"] for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x)}
-check("the capped N1x selects 64K Inkling with the normal desktop reserve",
+  default_spark_rows = {row["id"]: row for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x)}
+check("the capped N1x falls back to Inkling when 64K is requested",
       inkling_pick == spark_inkling and inkling_variant["ctx"] == 65536
       and inkling_variant["peak_ram_gib"] + a.RESERVE_GIB <= bounded_n1x["ram_gib"]
       and "n1x_desktop_reserve_gib" not in inkling_variant)
-check("the 64K Voice recommendation is scoped to the 32 GB class",
-      voice_picks == [spark_inkling]
-      and not a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains"))
-check("Qwen4 fits the capped N1x only as an experimental preset",
-      spark_rows[spark_qwen]["available"] and spark_rows[spark_qwen]["experimental"]
-      and not spark_rows[spark_qwen]["best"]
-      and spark_qwen not in default_spark_ids)
-qwen_variant = bounded_spark_catalog.recipes[spark_qwen]["variant"][0]
-check("the experimental reserve applies only on N1x and still requires adequate RAM",
-      not a.fits(qwen_variant, bounded_n1x, dict(bounded_gpu, family="nvidia-gb10"))[0]
+check("the capped N1x lists Qwen4 IQ3_XXS as the text recommendation",
+      default_spark_rows[spark_qwen]["available"] and default_spark_rows[spark_qwen]["best"])
+check("64K experimental Qwen4 fits by recipe ID and the listing offers IQ3_XXS",
+      trial_variant is not None and trial_variant["ctx"] == 65536
+      and spark_rows[experimental_qwen]["experimental"] and not spark_rows[experimental_qwen]["available"]
+      and not spark_rows[experimental_qwen]["best"] and experimental_qwen not in default_spark_rows)
+qwen_recipe = bounded_spark_catalog.recipes[spark_qwen]
+qwen_variant = qwen_recipe["variant"][0]
+check("the reduced reserve follows the N1x platform and still requires adequate RAM",
+      a.fits(qwen_variant, bounded_n1x, bounded_gb10["gpus"][0])[0]
+      and not a.fits(qwen_variant, dict(bounded_gb10, ram_gib=bounded_n1x["ram_gib"]), bounded_gb10["gpus"][0])[0]
       and not a.fits(qwen_variant, dict(bounded_n1x, ram_gib=25), bounded_gpu)[0])
-check("a recommended recipe cannot lower the N1x desktop reserve",
-      any("allowed only on experimental recipes" in error for error in
-          a.validate_recipe(spark_qwen, dict(bounded_spark_catalog.recipes[spark_qwen], experimental=False),
+check("a non-experimental recipe must reserve at least 6 GiB on N1x",
+      any("must be at least 6" in error for error in
+          a.validate_recipe(spark_qwen, dict(qwen_recipe, variant=[dict(qwen_variant, n1x_desktop_reserve_gib=5)]),
+                            bounded_spark_catalog.runtimes)))
+check("a non-experimental recipe needs native N1x evidence to override the reserve",
+      any("requires an N1x measurement" in error for error in
+          a.validate_recipe(spark_qwen, dict(qwen_recipe, hardware=[dict(qwen_recipe["hardware"][0], gpu="nvidia-gb10")]),
                             bounded_spark_catalog.runtimes)))
 
 # Families that share a class may each have a measurement: a machine shows its own family's,
@@ -413,10 +473,10 @@ full_variant = {"peak_ram_gib": 4, "peak_gpu_gib": 15}
 offload_variant = {"peak_ram_gib": 14, "peak_gpu_gib": 8, "args": ["--offload-to-cpu"]}
 shared_card = {"kind": "image", "variant": [full_variant, offload_variant]}
 card_profile = dict(big_card, gpus=[card_16])
-def roomy(recipe, variant, free_vram, held=0.0, gpu=card_16, profile=card_profile):
+def roomy(recipe, variant, free_vram, held=0.0, gpu=card_16, profile=card_profile, allow_shorter=False):
   with (patch.object(a, "free_memory", return_value=(40.0, free_vram)),
         patch.object(a, "local_held_vram_gib", return_value=held)):
-    return a.roomy_variant(recipe, variant, profile, gpu)
+    return a.roomy_variant(recipe, variant, profile, gpu, allow_shorter=allow_shorter)
 check("a card with room for the largest variant keeps it, counting what running models would free",
       a.pick_variant(shared_card, card_profile, card_16)[0] is full_variant
       and roomy(shared_card, full_variant, 15.2) is full_variant
@@ -431,6 +491,22 @@ check("the largest variant stays where no other fits the room, the RAM, or the s
       and roomy({"variant": [dict(full_variant, ctx=65536), dict(offload_variant, ctx=32768)]}, full_variant, 13.6) is full_variant)
 check("a unified GPU, whose desktop shares its RAM by design, is left alone",
       roomy(shared_card, full_variant, 13.6, gpu=found_amd[1], profile=apu_profile) is full_variant)
+rtx_laptop = dict(amd_card, vendor="nvidia", family="nvidia-rtx5090-laptop")
+laptop_profile = dict(big_card, gpus=[rtx_laptop])
+laptop_qwen = bounded_spark_catalog.recipes["qwen4-35b-a3b-llamacpp-cuda-x86"]
+laptop_variant, _ = a.pick_variant(laptop_qwen, laptop_profile, rtx_laptop)
+check("a busy RTX 5090 Laptop uses 96K when the context was left to the engine",
+      laptop_variant["ctx"] == 131072
+      and roomy(laptop_qwen, laptop_variant, 23.45, gpu=rtx_laptop, profile=laptop_profile, allow_shorter=True) is laptop_variant
+      and roomy(laptop_qwen, laptop_variant, 23.2, gpu=rtx_laptop, profile=laptop_profile, allow_shorter=True)["ctx"] == 98304
+      and roomy(laptop_qwen, laptop_variant, 23.2, gpu=rtx_laptop, profile=laptop_profile) is laptop_variant)
+rtx_desktop = dict(amd_card, vendor="nvidia", family="nvidia-rtx4090")
+smaller_rtx = dict(card_16, vendor="nvidia", family="nvidia-rtx5080")
+for offload_id in ("qwen4-35b-a3b-llamacpp-cuda-offload", "inkling-2-mini-llamacpp-cuda-offload"):
+  offload_recipe = bounded_spark_catalog.recipes[offload_id]
+  check(f"{offload_id} uses 128K on the measured RTX 4090 and 64K on a 16 GiB card",
+        a.pick_variant(offload_recipe, dict(big_card, gpus=[rtx_desktop]), rtx_desktop)[0]["ctx"] == 131072
+        and a.pick_variant(offload_recipe, dict(card_profile, gpus=[smaller_rtx]), smaller_rtx)[0]["ctx"] == 65536)
 with (patch.object(a, "known_models", return_value=["running", "stopping", "idle"]),
       patch.object(a, "unit_props", side_effect=lambda rid, *_: {
         "running": {"ActiveState": "active", "ControlGroup": "/running"},
@@ -1864,7 +1940,8 @@ def sync_while_locked():
   raise OSError("read-only")
 with patch.object(a, "status_record", return_value={"models": {}, "share_error": ""}), patch.object(a, "publish_shares"), patch.object(a, "sync_pi_extension", side_effect=sync_while_locked) as sync:
   check("a status write syncs pi's extension under its lock and survives it failing", "models" in a.write_status(a.load_catalog(), profile) and sync.called)
-check("agents default to a 16k reply cap", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072}}) == 16384)
+check("agents default to a 64k reply cap, room for a thinking model at high effort", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072}}) == 65536)
+check("the default reply cap never exceeds the context", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 32768}}) == 32768)
 capped = {**copy.deepcopy(recipe), "server": {"args": ["--max-tokens", "32768", "--vision"]}}
 check("agents get the server's reply cap", a.max_output_tokens({"recipe": capped, "variant": {"ctx": 131072}}) == 32768)
 check("a variant's reply cap counts too", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072, "args": ["--max-tokens=65536"]}}) == 65536)
@@ -2967,8 +3044,44 @@ for machine, host in (("x86_64", "x86"), ("aarch64", "aarch64")):
   with patch.object(a.platform, "machine", return_value=machine):
     offered = {row["id"] for row in a.recipe_listing(offload_catalog, offload_profile, experimental=True)
                if row["available"] and row["id"] in offload_ids}
+    if machine == "x86_64":
+      text_pick, text_variant, _, _ = a.resolve_best(offload_catalog, offload_profile)
+      check("the RTX 4090 selects Muse Glimmer 1.5 with its full window for text",
+            text_pick == "muse-glimmer-1.5-30b-llamacpp-cuda-x86" and text_variant["ctx"] == 262144, repr((text_pick, text_variant)))
+      voice_pick, voice_variant, _, _ = a.resolve_best(offload_catalog, offload_profile, field="voice_brains")
+      check("the RTX 4090 selects the 128K Inkling offload Voice preset",
+            voice_pick == "inkling-2-mini-llamacpp-cuda-offload" and voice_variant["ctx"] == 131072
+            and a.voice_brain_recommendations(offload_catalog, offload_profile) == [voice_pick])
   check(f"CUDA expert offload availability follows the host architecture on {machine}",
         offered == (offload_ids if machine == "x86_64" else set()), repr(offered))
+
+arc_voice_gpu = {"vendor": "intel", "family": "intel-arc-b390", "unified": True,
+                 "memory_gib": 22.9, "max_memory_gib": 22.9}
+arc_voice_profile = {"platform": "x86", "ram_gib": 30.9, "ram_class": 32, "gpus": [arc_voice_gpu]}
+arc_voice_ids = ["qwen4-35b-a3b-iq3s-64k-llamacpp-arc", "inkling-2-mini-iq3s-64k-llamacpp-arc"]
+with patch.object(a.platform, "machine", return_value="x86_64"):
+  arc_voice_pick, arc_voice_variant, _, _ = a.resolve_best(offload_catalog, arc_voice_profile, field="voice_brains")
+  check("32 GB Arc B390 recommends both tested Voice brains in first-clause order",
+        arc_voice_pick == arc_voice_ids[0] and arc_voice_variant["ctx"] == 65536
+        and a.voice_brain_recommendations(offload_catalog, arc_voice_profile) == arc_voice_ids)
+  arc_picker = {row["id"] for row in a.recipe_listing(offload_catalog, arc_voice_profile) if row["available"]}
+  check("32 GB Arc B390 keeps standard Inkling in the picker with a bounded Voice fallback",
+        "inkling-2-mini-llamacpp" in arc_picker and arc_voice_ids[1] not in arc_picker)
+  larger_arc_gpu = dict(arc_voice_gpu, memory_gib=96, max_memory_gib=96)
+  larger_arc_profile = dict(arc_voice_profile, ram_gib=128, ram_class=128, gpus=[larger_arc_gpu])
+  arc_text_pick, arc_text_variant, _, _ = a.resolve_best(offload_catalog, arc_voice_profile)
+  check("32 GB Arc B390 leads text with Glimmer at 64K",
+        arc_text_pick == "muse-glimmer-1.5-30b-64k-llamacpp-arc" and arc_text_variant["ctx"] == 65536,
+        repr((arc_text_pick, arc_text_variant)))
+  check("128 GB Arc B390 leads text with Glimmer, then Inkling",
+        a.match_class(offload_catalog.best, larger_arc_profile, larger_arc_gpu)["recipes"]
+        == ["muse-glimmer-1.5-30b-64k-llamacpp-arc", "inkling-2-mini-llamacpp"]
+        and a.voice_brain_recommendations(offload_catalog, larger_arc_profile) == [])
+  arc_listing = {row["id"]: row for row in a.recipe_listing(offload_catalog, larger_arc_profile) if row["available"]}
+  long_arc_qwen = "qwen4-35b-a3b-llamacpp"
+  check("128 GB Arc B390 lists both Qwen4 builds",
+        arc_listing.get(arc_voice_ids[0], {}).get("context") == 65536
+        and arc_listing.get(long_arc_qwen, {}).get("context") == 262144)
 
 # An experimental recipe is kept for trying by name: listed once set up or when asked for, never recommended.
 trial = dict(copy.deepcopy(recipe), experimental=True)
@@ -3082,7 +3195,8 @@ with patch.object(a, "resolve_model", return_value=dict(voice_manifest, gpu=gpu[
      patch.object(a, "unit_active", return_value=False), patch.object(a, "unit_props", return_value={"ActiveState": "inactive"}), \
      patch.object(a, "stop_requested", side_effect=[False, False, True]) as stopping, \
      patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "repair_unit_hooks"), \
-     patch.object(a, "check_headroom", return_value=(24, 24)), patch.object(a, "peer_free_gib"), \
+     patch.object(a, "free_memory", return_value=(24, 24)), patch.object(a, "check_headroom", return_value=(24, 24)), \
+     patch.object(a, "peer_free_gib"), \
      patch.object(a, "write_status"), patch.object(a, "systemctl") as start_voice_unit:
   result = a._start(voice_reuse, brain_catalog, profile)
 check("Voice honors a stop immediately before submitting its start job",
@@ -3518,15 +3632,21 @@ with tempfile.TemporaryDirectory() as evidence:
   run_validation = lambda: a.validate_best(best_da, {"danish-cpu": localized_cpu}, evidence, {"voice-lite": voice_rt})
   check("a localized recommendation needs spoken-language evidence", any("spoken-language" in e for e in run_validation()))
   lid_evidence = (
-    f'recipe = "danish-cpu"\nimage = "{voice_rt["image"]}"\n'
+    f'recipe = "danish-cpu"\nimage = "{voice_rt["image"]}"\nmeasured_at = "2026-12-14"\n'
     '[machine]\ngpu = "cpu"\n'
     '[voice]\nlanguage = "da"\nlanguage_id_model = "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"\n'
     'language_id_unit = "reply"\nlanguage_id_checked = 8\nlanguage_id_matching = 8\n'
+    '[recognition]\ndataset = "google/fleurs@86d16aee3bf3cff25a23a354882b8e36a721f9b1/da_dk/test-00000-of-00001.parquet"\n'
+    'utterances = 930\nword_error_rate = 0.15\nfinal_p50_ms = 802.2\nfinal_p90_ms = 954.9\n'
     + "".join(f'[[artifacts]]\nrepo = "{pin["repo"]}"\nrevision = "{pin["revision"]}"\n'
               for pin in localized_cpu["artifacts"])
   )
   evidence_path.write_text(lid_evidence)
   check("a localized recommendation accepts matching evidence", not run_validation())
+  evidence_path.write_text(lid_evidence.replace('utterances = 930', 'utterances = 929'))
+  check("the historical Danish exception requires its complete dataset evidence", bool(run_validation()))
+  evidence_path.write_text(lid_evidence.replace('word_error_rate = 0.15', 'word_error_rate = nan'))
+  check("the historical Danish exception requires valid recognition results", bool(run_validation()))
   evidence_path.write_text(lid_evidence.replace("matching = 8", "matching = 7"))
   check("a localized recommendation requires every checked sample to match",
         any("spoken-language" in e for e in run_validation()))
@@ -3534,6 +3654,22 @@ with tempfile.TemporaryDirectory() as evidence:
   check("language evidence must match the recipe's weights", any("spoken-language" in e for e in run_validation()))
   evidence_path.write_text(lid_evidence.replace('language_id_unit = "reply"', 'language_id_unit = "clause"'))
   check("language evidence classifies complete replies", any("spoken-language" in e for e in run_validation()))
+  localized_ar = dict(localized_cpu, voice_languages=["ar"])
+  best_ar = {"class": [{"gpu": "cpu", "ram_class": 32, "voice": {"ar": ["arabic-cpu"]}}]}
+  check_ar = lambda: a.validate_best(best_ar, {"arabic-cpu": localized_ar}, evidence, {"voice-lite": voice_rt})
+  ar_lid = lid_evidence.replace('"danish-cpu"', '"arabic-cpu"').replace('language = "da"', 'language = "ar"')
+  evidence_path.write_text(ar_lid)
+  check("a new spoken recommendation also requires recognition and round-trip evidence", bool(check_ar()))
+  split, samples, digest = a.VOICE_FLEURS_TEST["ar"]
+  ar_evidence = ar_lid.replace('[voice]\n',
+    '[voice]\nspeech_available = true\n'
+    f'stt_split = "{split}"\nstt_samples = {samples}\nstt_revision = "{a.VOICE_FLEURS_REVISION}"\n'
+    f'stt_sha256 = "{digest}"\nstt_metric = "wer"\nstt_error = 0.15\nstt_p50_ms = 340.0\nstt_p90_ms = 520.0\n'
+    'roundtrip_metric = "wer"\nroundtrip_error = 0.2\n')
+  evidence_path.write_text(ar_evidence)
+  check("a spoken recommendation accepts pinned recognition and complete reply evidence", not check_ar())
+  evidence_path.write_text(ar_evidence.replace('roundtrip_error = 0.2', 'roundtrip_error = nan'))
+  check("a spoken recommendation rejects invalid round-trip evidence", bool(check_ar()))
 recognition_recipe = dict(voice_rec, runtime="voice-recognition", voice_languages=["ja"], artifacts=voice_rec["artifacts"][:2])
 recognition_best = {"class": [{"gpu": "cpu", "ram_class": 32, "voice": {"ja": ["whisper-recognition"]}}]}
 with tempfile.TemporaryDirectory() as evidence:

@@ -20,6 +20,7 @@ min_available_during_bench_gib = 26.8
 total_gib = 30.9
 
 [voice]
+listening_note = "Danish Supertonic F1 selected by ear by the maintainer on 2026-12-14."
 language = "da"
 samples = 24
 first_audio_p50_ms = 694.6

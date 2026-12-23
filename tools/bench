@@ -294,7 +294,8 @@ def voice_transcript(rid, key, language, pcm, rate):
   return text, (time.monotonic() - start) * 1000
 
 
-def bench_voice_recognition(rid, key, language, parquet_path):
+def bench_voice_recognition(rid, key, language, parquet_path, hint=None):
+  hint = hint or language
   split = VOICE_FLEURS_TEST.get(language.split("-")[0])
   if split is None or os.path.basename(parquet_path) != f"{split[0]}.parquet":
     raise LocalError("Use the pinned FLEURS test parquet named after its configuration, such as de_de.parquet")
@@ -318,8 +319,8 @@ def bench_voice_recognition(rid, key, language, parquet_path):
           raise LocalError("FLEURS test audio must be nonempty finite mono audio at 16 kHz")
         pcm = np.clip(audio * 32768, -32768, 32767).astype("<i2").tobytes()
         if not times:
-          voice_transcript(rid, key, language, pcm, rate)
-        text, elapsed_ms = voice_transcript(rid, key, language, pcm, rate)
+          voice_transcript(rid, key, hint, pcm, rate)
+        text, elapsed_ms = voice_transcript(rid, key, hint, pcm, rate)
         references.append(row["transcription"])
         hypotheses.append(text)
         times.append(elapsed_ms)
@@ -384,7 +385,10 @@ def cmd_bench(argv):
   rid = active["recipe_id"]
   gpu = choose_gpu(machine_profile(), active["gpu"])
   low_ram, low_gpu = [free_memory(gpu)[0]], [free_memory(gpu)[1]]
-  # A unified NVIDIA GPU has no memory counter of its own, but its driver counts by process.
+  # A unified NVIDIA GPU has no memory counter of its own, but its driver counts by process. Counting runs podman
+  # twice a second, which on a Spark with little memory left halves how fast a model reads a prompt, so it's only done
+  # where the record keeps the number.
+  count_held = gpu["vendor"] == "nvidia" and (image or voice or not gpu.get("unified"))
   held = [0]
   stop = threading.Event()
 
@@ -393,7 +397,7 @@ def cmd_bench(argv):
       ram, gpu_free = free_memory(gpu)
       low_ram.append(ram)
       low_gpu.append(gpu_free)
-      if gpu["vendor"] == "nvidia":
+      if count_held:
         held.append(nvidia_process_mib(UNIT_PREFIX + rid))
       stop.wait(0.5)
 
@@ -408,6 +412,10 @@ def cmd_bench(argv):
       speech_samples = []
       voice_timings = {"language": args.language, "speech_available": not recognition_only}
       methods = []
+      # The published Whisper runtime advertises its tokenizer's Tagalog code.
+      stt_hint = args.language
+      if stt_hint.split("-")[0] == "fil" and server_arg(active, "--stt-language") == "tl":
+        stt_hint = "tl"
       if not recognition_only:
         tts, speech_samples = bench_voice(
           rid, key, args.language, replies, args.voice_language_id_cache or args.voice_fleurs or args.voice_roundtrip,
@@ -415,11 +423,11 @@ def cmd_bench(argv):
         voice_timings.update(tts)
         methods.append("1 warmup and 3 repetitions through /v1/audio/speech, first PCM of the first clause and server synthesis time per second of audio")
       if args.voice_fleurs:
-        voice_timings.update(bench_voice_recognition(rid, key, args.language, args.voice_fleurs))
+        voice_timings.update(bench_voice_recognition(rid, key, args.language, args.voice_fleurs, stt_hint))
         methods.append(f"one warmup then the complete {os.path.basename(args.voice_fleurs)} FLEURS test split via /v1/audio/transcriptions")
       if speech_samples and (args.voice_fleurs or args.voice_roundtrip):
         references = [" ".join(reply) for reply in replies] * 3
-        transcripts = [voice_transcript(rid, key, args.language, pcm, rate)[0] for pcm, rate in speech_samples]
+        transcripts = [voice_transcript(rid, key, stt_hint, pcm, rate)[0] for pcm, rate in speech_samples]
         metric, error = voice_error(args.language, references, transcripts)
         voice_timings.update(roundtrip_metric=metric, roundtrip_error=error)
         methods.append("round-trip error on each rendered reply through the same recognizer")
@@ -432,11 +440,11 @@ def cmd_bench(argv):
     stop.set()
     sampler.join()
   if voice and speech_samples and args.voice_language_id_cache:
-    from voice_language_id import MODEL, SpokenLanguage
+    from voice_language_id import MODEL, SpokenLanguage, language_label
 
     classifier = SpokenLanguage(args.voice_language_id_cache)
     detected = [classifier.classify(pcm, rate)[0] for pcm, rate in speech_samples]
-    expected = args.language.split("-")[0]
+    expected = language_label(args.language)
     if any(code != expected for code in detected):
       counts = ", ".join(f"{code}: {detected.count(code)}" for code in sorted(set(detected)))
       raise LocalError(f"Expected every voice sample in {args.language}. Detected {counts}")

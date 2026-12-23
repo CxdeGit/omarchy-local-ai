@@ -12,6 +12,11 @@ REVISION = "0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"
 MODEL = f"{REPOSITORY}@{REVISION}"
 
 
+def language_label(language):
+  base = language.split("-")[0]
+  return "tl" if base == "fil" else base
+
+
 class SpokenLanguage:
   def __init__(self, cache):
     from huggingface_hub import snapshot_download
@@ -51,6 +56,7 @@ def main():
   parser.add_argument("audio", type=Path, nargs="+", help="audio files decodable by FFmpeg")
   args = parser.parse_args()
   classifier = SpokenLanguage(args.cache)
+  expected = language_label(args.language)
   passed = True
   for path in args.audio:
     pcm = subprocess.check_output([
@@ -58,9 +64,9 @@ def main():
       "-ac", "1", "-ar", "16000", "-f", "s16le", "-",
     ])
     language, confidence = classifier.classify(pcm, 16000)
-    print(json.dumps({"sample": str(path), "expected": args.language, "detected": language,
+    print(json.dumps({"sample": str(path), "expected": expected, "detected": language,
                       "confidence": confidence, "model": MODEL}), flush=True)
-    passed &= language == args.language
+    passed &= language == expected
   return 0 if passed else 1
 
 
