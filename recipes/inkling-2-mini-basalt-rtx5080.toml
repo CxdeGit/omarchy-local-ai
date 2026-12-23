@@ -1,4 +1,4 @@
-name = "Inkling 2 Mini (Basalt, 16 GB Blackwell)"
+name = "Inkling 2 Mini (Basalt, RTX 5080)"
 runtime = "basalt-cuda-x86"
 vendor = "thinkingmachines"
 architecture = "moe"
@@ -20,7 +20,6 @@ model = "Inkling-2-Mini-NVFP4-MX8.basalt"
 ctx = 131072
 peak_ram_gib = 22
 peak_gpu_gib = 12.75
-memory_limit_gib = 21
 
 [sampling]
 temperature = 1.0

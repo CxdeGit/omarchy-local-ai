@@ -313,14 +313,14 @@ sv = ["kb-whisper-small-sv-cuda-voice", "whisper-turbo-sv-cuda-voice"]
 zh-CN = ["whisper-turbo-kokoro-zh-cn-cuda-voice"]
 zh-TW = ["whisper-turbo-kokoro-zh-tw-cuda-voice"]
 
-# Qwen4 Basalt is first at 30 GiB of visible RAM. The llama.cpp fallback needs 15 GiB.
-# Both configure a 128K window.
+# On an RTX 5080 (16 GB VRAM) driving a live desktop, Qwen4 on Basalt keeps its experts partly in RAM and decodes at
+# 39.4 tok/s short and 47.3 on a code edit, with an 11.1 s first token on a 31.7K-token prompt, at 128K. It needs 22 GiB
+# of RAM beside the card, so a machine with 32 GB. Inkling 2 Mini on Basalt is the other choice, also at 128K.
 [[class]]
-gpu = "nvidia-blackwell-16gb"
+gpu = "nvidia-rtx5080"
 vram_class = 16
-recipes = ["qwen4-35b-a3b-basalt-rtx5080", "qwen4-35b-a3b-rtx5080"]
-# Inkling 2 Mini is an extra Voice choice at 30 GiB of visible RAM, also at 128K.
-voice_brains = ["qwen4-35b-a3b-basalt-rtx5080", "inkling-2-mini-basalt-rtx5080", "qwen4-35b-a3b-rtx5080"]
+recipes = ["qwen4-35b-a3b-basalt-rtx5080", "inkling-2-mini-basalt-rtx5080"]
+voice_brains = ["qwen4-35b-a3b-basalt-rtx5080", "inkling-2-mini-basalt-rtx5080"]
 
 # On an RTX 5060 Ti (16 GB VRAM, also driving the desktop), FLUX.2 Klein 4B (10.7 GiB, 4.4 s an image)
 # and ACE-Step 1.5 Turbo (6.6 GiB, a 180 s song in 26 s) via CUDA. Z-Image Turbo peaks at 13.4 GiB, more
