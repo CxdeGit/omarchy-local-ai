@@ -1,5 +1,5 @@
 name = "Muse Glimmer 1.5 30B"
-runtime = "llamacpp-cuda-glimmer15"
+runtime = "llamacpp-cuda-b13468"
 vendor = "meta"
 architecture = "dense"
 input = ["text", "image"]

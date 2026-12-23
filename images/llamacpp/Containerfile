@@ -10,8 +10,8 @@ ARG BASE=docker.io/library/archlinux@sha256:fcee73ea1b96e236248f53a213f71276cc90
 FROM ${BASE} AS build
 RUN pacman -Syu --noconfirm --needed base-devel cmake git vulkan-headers vulkan-icd-loader vulkan-radeon vulkan-intel shaderc spirv-headers curl busybox
 # git describe for COMMIT, which names the published image (<BUILD>-<n>).
-ARG BUILD=b13468-21-gb4db4ebf8
-ARG COMMIT=b4db4ebf88c515e9d525c4065748741e0912e829
+ARG BUILD=b13636
+ARG COMMIT=20ec61bb6296e42c27a8fb0e95baf6e7792897f0
 RUN git clone https://github.com/ggml-org/llama.cpp /src \
  && git -C /src checkout --quiet "$COMMIT"
 # One CPU backend per instruction set, picked at start, so the image runs on any x86-64.
