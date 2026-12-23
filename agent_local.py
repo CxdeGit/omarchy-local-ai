@@ -911,7 +911,7 @@ def node():
   name = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True).stdout.strip()
   mem = {line.split(":")[0]: int(line.split()[1]) * 1024 for line in open("/proc/meminfo") if line.split()[1:2]}
   return {"gpu": name, "ram_total": mem.get("MemTotal", 0), "ram_available": mem.get("MemAvailable", 0),
-          "ram_free": mem.get("MemFree", 0) + max(0, min(mem.get("GPUReclaim", 0), mem.get("MemTotal", 0) - mem.get("MemFree", 0))), "home": os.path.expanduser("~"), "host": os.uname().nodename}
+          "ram_free": mem.get("MemFree", 0) + gpu_reclaim(mem, mem.get("MemFree", 0)), "home": os.path.expanduser("~"), "host": os.uname().nodename}
 def data_dir():
   home = os.path.expanduser("~")
   share = os.path.join(home, ".local", "share", "omarchy")
