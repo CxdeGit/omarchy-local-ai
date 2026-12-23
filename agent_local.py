@@ -5485,12 +5485,8 @@ def update_download_bytes(manifest, recipe, runtime):
     need += sum(size for digest, size in layers.items() if digest not in have)
   if recipe.get("artifacts") != manifest["recipe"].get("artifacts"):
     files, _ = build_artifacts(recipe)
-    missing_sizes = {}
-    for record in files:
-      target = blob_path(record)
-      if not os.path.isfile(target):
-        missing_sizes.setdefault(target, record["size"])
-    need += sum(missing_sizes.values())
+    # Destinations sharing a digest share one blob.
+    need += sum({blob_path(r): r["size"] for r in files if not os.path.isfile(blob_path(r))}.values())
   return need
 
 
