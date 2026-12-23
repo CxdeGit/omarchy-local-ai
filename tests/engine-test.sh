@@ -673,14 +673,14 @@ with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object
      patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "nvidia_gpus", side_effect=AssertionError("unified platform should not probe discrete nvidia")), \
      patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}), patch.object(a, "_nvidia_smi", return_value=[]):
   check("unified NVIDIA platforms do not also probe discrete NVIDIA cards", [g["family"] for g in a.machine_profile()["gpus"]] == ["nvidia-gb10"])
-gb10_rt = {"gpus": ["nvidia-gb10"], "run": {"devices": ["cdi-nvidia"]}, "nvidia_driver": "615"}
+gb10_rt = {"gpus": ["nvidia-gb10"], "run": {"devices": ["cdi-nvidia"]}}
 def gb10_profile(smi):
   with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", side_effect=lambda: []), \
        patch.object(a, "intel_gpus", side_effect=lambda ram: []), patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}), \
        patch.object(a, "_nvidia_smi", return_value=smi):
     return a.machine_profile()["gpus"][0]
 gb10_580, gb10_unread = gb10_profile(["580.95.05"]), gb10_profile([])
-check("unified NVIDIA platforms read the driver that nvidia_driver gates on",
+check("unified NVIDIA platforms read the driver that CUDA runtimes are gated on",
       gb10_580["driver_version"] == "580.95.05" and not a.runtime_supports(gb10_rt, gb10_580)
       and a.runtime_supports(gb10_rt, dict(gb10_580, driver_version="620.70.06"))
       and gb10_unread["driver_version"] == "" and a.runtime_supports(gb10_rt, gb10_unread), str((gb10_580, gb10_unread)))
@@ -798,23 +798,18 @@ check("compute_caps gates CUDA runtimes to the architectures their kernels suppo
       and not a.runtime_supports(cuda_caps_rt, {"vendor": "nvidia", "family": "nvidia-unknown", "unified": False}))
 with patch.object(a, "_nvidia_smi", return_value=["0, NVIDIA GeForce RTX 3090, 24576, 8.6, GPU-4444, 580.196.11"]):
   rtx3090_580 = a.nvidia_gpus()[0]
-driver_rt = dict(cuda_caps_rt, nvidia_driver="615")
-check("nvidia_driver keeps CUDA runtimes off drivers too old to load their kernels",
+driver_rt = cuda_caps_rt
+check("CUDA runtimes stay off drivers too old to load their kernels",
       rtx3090_580["driver_version"] == "580.196.11"
       and not a.runtime_supports(driver_rt, rtx3090_580)
       and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version="615.0"))
       and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version="620.70.06"))
       and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version=""))
-      and a.runtime_supports(cuda_caps_rt, rtx3090_580), str(rtx3090_580))
+      and a.runtime_supports(dict(runtime, gpus=["nvidia-discrete"]), rtx3090_580), str(rtx3090_580))
 driver_reason = a.compatibility(SimpleNamespace(recipes={"model": dict(recipe, runtime="cuda-x86")}, runtimes={"cuda-x86": driver_rt}),
                                 "model", profile, rtx3090_580)
 check("a recipe whose runtime needs a newer driver says so",
       driver_reason[0] is None and "needs NVIDIA driver 615 or newer, this machine has 580.196.11" in driver_reason[1], str(driver_reason))
-check("validate_runtime checks nvidia_driver format and requires cdi-nvidia",
-      not a.validate_runtime("cuda-x86", driver_rt)
-      and any("nvidia_driver" in e for e in a.validate_runtime("cuda-x86", dict(driver_rt, nvidia_driver="r615")))
-      and any("nvidia_driver" in e for e in a.validate_runtime("cuda-x86", dict(driver_rt, nvidia_driver=615)))
-      and any("nvidia_driver" in e for e in a.validate_runtime("intel-rt", dict(runtime, gpus=["intel"], nvidia_driver="615"))))
 check("validate_runtime checks compute_caps format and requires cdi-nvidia",
       not a.validate_runtime("cuda-x86", cuda_caps_rt)
       and any("compute_caps" in e for e in a.validate_runtime("cuda-x86", dict(cuda_caps_rt, compute_caps=[])))

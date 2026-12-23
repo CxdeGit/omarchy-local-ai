@@ -743,7 +743,7 @@ def machine_profile():
     gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram)
     gpus.append(gpu)
   if platform in NVIDIA_UNIFIED_FAMILIES:
-    # The driver gates runtimes with an nvidia_driver floor; unread, it's left empty and allowed.
+    # CUDA runtimes need NVIDIA_DRIVER_FLOOR; a driver that can't be read is left empty and allowed.
     driver = next(iter(_nvidia_smi("driver_version")), "")
     gpus.append({"vendor": "nvidia", "family": NVIDIA_UNIFIED_FAMILIES[platform], "render_node": "", "vram_gib": 0, "gtt_gib": 0, "unified": True, "memory_gib": round(ram, 2), "sysfs": "", "driver_version": driver})
   else:
@@ -1087,11 +1087,6 @@ def validate_runtime(rid, runtime, root=None):
       errors.append(f"{where}.compute_caps: must be a non-empty list of compute capabilities like '8.6' or '12.0+'")
     elif "cdi-nvidia" not in devices:
       errors.append(f"{where}.compute_caps: only applies to NVIDIA runtimes using cdi-nvidia")
-  if "nvidia_driver" in runtime:
-    if _parse_driver_version(runtime["nvidia_driver"]) is None:
-      errors.append(f"{where}.nvidia_driver: must be an NVIDIA driver version like '615' or '615.43'")
-    elif "cdi-nvidia" not in devices:
-      errors.append(f"{where}.nvidia_driver: only applies to NVIDIA runtimes using cdi-nvidia")
   if "arch" in runtime and runtime["arch"] not in ("x86_64", "aarch64"):
     errors.append(f"{where}.arch: must be x86_64 or aarch64")
   port = runtime.get("port")
@@ -1736,28 +1731,25 @@ def compute_cap_supported(runtime, gpu):
   return False
 
 
-def _parse_driver_version(value):
-  if not isinstance(value, str) or not re.fullmatch(r"\d+(\.\d+)*", value.strip()):
-    return None
-  return tuple(int(part) for part in value.strip().split("."))
+# Every CUDA image is built with CUDA 13.4, whose compressed fatbins an older driver can't read: on the 580
+# driver (CUDA 13.0) they fail to load with "no kernel image is available for execution on the device".
+NVIDIA_DRIVER_FLOOR = 615
 
 
 def driver_supported(runtime, gpu):
-  """Whether `gpu`'s NVIDIA driver is at least `runtime`'s optional `nvidia_driver`. The driver
-  loads the image's kernels, and one older than the CUDA toolkit they were built with can't
-  read them: CUDA 13.4's compressed fatbins load as "no kernel image is available" on the 580
-  driver's CUDA 13.0. A GPU whose driver version wasn't read is given the benefit of the doubt."""
-  floor = _parse_driver_version(runtime.get("nvidia_driver"))
-  have = _parse_driver_version(gpu.get("driver_version"))
-  return floor is None or have is None or have >= floor
+  """Whether `gpu`'s NVIDIA driver can load a CUDA runtime's kernels. A driver that wasn't read gets the benefit
+  of the doubt."""
+  if "cdi-nvidia" not in (runtime.get("run") or {}).get("devices", []):
+    return True
+  major = str(gpu.get("driver_version") or "").split(".")[0]
+  return not major.isdigit() or int(major) >= NVIDIA_DRIVER_FLOOR
 
 
 def runtime_supports(runtime, gpu):
   """Whether the runtime's image works on this GPU: its vendor, its class, or
   `nvidia-discrete` for discrete NVIDIA GPUs, is in `gpus`, its compute capability
-  matches `compute_caps` when the runtime restricts CUDA targets, and its driver is at least
-  `nvidia_driver` when the runtime names one. An architecture-specific image also has to
-  match the host."""
+  matches `compute_caps` when the runtime restricts CUDA targets, and a CUDA runtime's
+  driver is new enough. An architecture-specific image also has to match the host."""
   if "arch" in runtime and runtime["arch"] != platform.machine():
     return False
   if bool(runtime.get("pair")) != (gpu.get("nodes", 1) == 2):
@@ -1829,8 +1821,8 @@ def compatibility(catalog, rid, profile, gpu, ctx=None):
   runtime = catalog.runtimes.get(recipe.get("runtime"), {})
   # Whether it works here and whether it fits: measurements decide only what best.toml recommends.
   if not runtime_supports(runtime, gpu):
-    if not driver_supported(runtime, gpu) and runtime_supports(dict(runtime, nvidia_driver=None), gpu):
-      return None, (f"runtime {recipe.get('runtime')} needs NVIDIA driver {runtime['nvidia_driver']} or newer, "
+    if not driver_supported(runtime, gpu):
+      return None, (f"runtime {recipe.get('runtime')} needs NVIDIA driver {NVIDIA_DRIVER_FLOOR} or newer, "
                     f"this machine has {gpu['driver_version']}")
     return None, f"runtime {recipe.get('runtime')} can't run on {gpu['family']}"
   return pick_variant(recipe, profile, gpu, ctx)
