@@ -575,11 +575,12 @@ def _nvidia_smi(query, device=None):
 
 def nvidia_gpus():
   gpus = []
-  for line in _nvidia_smi("index,name,memory.total,compute_cap,uuid"):
+  for line in _nvidia_smi("index,name,memory.total,compute_cap,uuid,driver_version"):
     parts = [part.strip() for part in line.split(",")]
     if len(parts) < 5:
       continue
     index, name, total_mib, compute_cap, uuid = parts[:5]
+    driver = parts[5] if len(parts) > 5 else ""
     try:
       vram_gib = round(float(total_mib) / 1024, 2)
     except ValueError:
@@ -597,6 +598,7 @@ def nvidia_gpus():
       "max_memory_gib": vram_gib,
       "vram_class": vram_class(vram_gib),
       "compute_cap": compute_cap,
+      "driver_version": driver,
       "nvidia_index": index,
       "nvidia_uuid": uuid,
       "sysfs": "",
@@ -741,7 +743,9 @@ def machine_profile():
     gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram)
     gpus.append(gpu)
   if platform in NVIDIA_UNIFIED_FAMILIES:
-    gpus.append({"vendor": "nvidia", "family": NVIDIA_UNIFIED_FAMILIES[platform], "render_node": "", "vram_gib": 0, "gtt_gib": 0, "unified": True, "memory_gib": round(ram, 2), "sysfs": ""})
+    # CUDA runtimes need NVIDIA_DRIVER_FLOOR; a driver that can't be read is left empty and allowed.
+    driver = next(iter(_nvidia_smi("driver_version")), "")
+    gpus.append({"vendor": "nvidia", "family": NVIDIA_UNIFIED_FAMILIES[platform], "render_node": "", "vram_gib": 0, "gtt_gib": 0, "unified": True, "memory_gib": round(ram, 2), "sysfs": "", "driver_version": driver})
   else:
     gpus.extend(nvidia_gpus())
   uma_vram = sum(_uma_vram_gib(gpu) for gpu in gpus)
@@ -1727,11 +1731,25 @@ def compute_cap_supported(runtime, gpu):
   return False
 
 
+# Every CUDA image is built with CUDA 13.4, whose compressed fatbins an older driver can't read: on the 580
+# driver (CUDA 13.0) they fail to load with "no kernel image is available for execution on the device".
+NVIDIA_DRIVER_FLOOR = 615
+
+
+def driver_supported(runtime, gpu):
+  """Whether `gpu`'s NVIDIA driver can load a CUDA runtime's kernels. A driver that wasn't read gets the benefit
+  of the doubt."""
+  if "cdi-nvidia" not in (runtime.get("run") or {}).get("devices", []):
+    return True
+  major = str(gpu.get("driver_version") or "").split(".")[0]
+  return not major.isdigit() or int(major) >= NVIDIA_DRIVER_FLOOR
+
+
 def runtime_supports(runtime, gpu):
   """Whether the runtime's image works on this GPU: its vendor, its class, or
-  `nvidia-discrete` for discrete NVIDIA GPUs, is in `gpus`, and its compute capability
-  matches `compute_caps` when the runtime restricts CUDA targets. An architecture-specific
-  image also has to match the host."""
+  `nvidia-discrete` for discrete NVIDIA GPUs, is in `gpus`, its compute capability
+  matches `compute_caps` when the runtime restricts CUDA targets, and a CUDA runtime's
+  driver is new enough. An architecture-specific image also has to match the host."""
   if "arch" in runtime and runtime["arch"] != platform.machine():
     return False
   if bool(runtime.get("pair")) != (gpu.get("nodes", 1) == 2):
@@ -1746,7 +1764,7 @@ def runtime_supports(runtime, gpu):
     or gpu["vendor"] in gpus
     or gpu_class(gpu["family"]) in gpus
   )
-  return matched and compute_cap_supported(runtime, gpu)
+  return matched and compute_cap_supported(runtime, gpu) and driver_supported(runtime, gpu)
 
 
 def fits(variant, profile, gpu):
@@ -1803,6 +1821,9 @@ def compatibility(catalog, rid, profile, gpu, ctx=None):
   runtime = catalog.runtimes.get(recipe.get("runtime"), {})
   # Whether it works here and whether it fits: measurements decide only what best.toml recommends.
   if not runtime_supports(runtime, gpu):
+    if not driver_supported(runtime, gpu):
+      return None, (f"runtime {recipe.get('runtime')} needs NVIDIA driver {NVIDIA_DRIVER_FLOOR} or newer, "
+                    f"this machine has {gpu['driver_version']}")
     return None, f"runtime {recipe.get('runtime')} can't run on {gpu['family']}"
   return pick_variant(recipe, profile, gpu, ctx)
 
