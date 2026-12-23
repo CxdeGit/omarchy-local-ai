@@ -269,7 +269,7 @@ check("best accepts the 48 GB RTX Spark class", not a.validate_best({"class": [s
 bounded_spark_catalog = a.load_catalog()
 spark_48_picks = {
     "recipes": "muse-glimmer-1.5-30b-basalt-cuda",
-    "voice_brains": "qwen4-35b-a3b-compact-llamacpp-cuda-arm64",
+    "voice_brains": "muse-glimmer-1.5-30b-basalt-cuda",
     "images": "flux2-klein-4b-sdcpp-cuda",
     "videos": "minimax-h3-sdcpp-cuda-bounded",
     "music": "ace-step-1.5-turbo-acestep-cuda",
@@ -297,12 +297,12 @@ with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus",
           stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "muse-glimmer-1.5-30b-basalt-cuda"
           and a.resolve_best(bounded_spark_catalog, stock_spark, field="videos")[0] == "minimax-h3-sdcpp-cuda")
     voice_pick, voice_variant, _, _ = a.resolve_best(bounded_spark_catalog, stock_spark, field="voice_brains")
-    check(f"{spark_platform} selects the 262K 41 GiB Inkling Voice preset at 57.52 GiB visible",
-          voice_pick == "inkling-2-mini-tensorfold" and voice_variant["ctx"] == 262144
-          and voice_variant["peak_ram_gib"] == 41)
-    check(f"{spark_platform} offers Inkling then Qwen4 for Voice at 64 GB",
+    check(f"{spark_platform} selects Glimmer's 262K Voice preset at 57.52 GiB visible",
+          voice_pick == "muse-glimmer-1.5-30b-basalt-cuda" and voice_variant["ctx"] == 262144
+          and voice_variant["peak_ram_gib"] == 24)
+    check(f"{spark_platform} offers only Glimmer for Voice at 64 GB",
           a.voice_brain_recommendations(bounded_spark_catalog, stock_spark)
-          == ["inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"])
+          == ["muse-glimmer-1.5-30b-basalt-cuda"])
 spark_qwen = "qwen4-35b-a3b-iq3xxs-llamacpp-cuda-arm64"
 experimental_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
 spark_inkling = "inkling-2-mini-iq3s-llamacpp-cuda-arm64"
@@ -3017,9 +3017,9 @@ with patch.object(a.platform, "machine", return_value="x86_64"):
   check("32 GB Arc B390 leads text with Glimmer at 64K",
         arc_text_pick == "muse-glimmer-1.5-30b-64k-llamacpp-arc" and arc_text_variant["ctx"] == 65536,
         repr((arc_text_pick, arc_text_variant)))
-  check("128 GB Arc B390 leads text with Glimmer, then Inkling",
+  check("128 GB Arc B390 recommends only Glimmer for text",
         a.match_class(offload_catalog.best, larger_arc_profile, larger_arc_gpu)["recipes"]
-        == ["muse-glimmer-1.5-30b-64k-llamacpp-arc", "inkling-2-mini-llamacpp"]
+        == ["muse-glimmer-1.5-30b-64k-llamacpp-arc"]
         and a.voice_brain_recommendations(offload_catalog, larger_arc_profile) == [])
   arc_listing = {row["id"]: row for row in a.recipe_listing(offload_catalog, larger_arc_profile) if row["available"]}
   long_arc_qwen = "qwen4-35b-a3b-llamacpp"
