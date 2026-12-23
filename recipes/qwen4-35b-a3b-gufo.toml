@@ -11,6 +11,10 @@ reasoning_efforts = ["low", "high", "xhigh"]
 gpu = "amd-strix-halo"
 measured = "measurements/qwen4-35b-a3b-gufo-strix-halo.toml"
 
+[[hardware]]
+gpu = "amd-strix-point"
+measured = "measurements/qwen4-35b-a3b-gufo-strix-point.toml"
+
 # Unsloth's Dynamic 2.0 UD-Q4_K_XL build of Qwen4-35B-A3B (two shards, including the
 # built-in blk.40 multi-token-prediction head that Gufo converts to Q8_0 at upload)
 # and the BF16 vision projector.
