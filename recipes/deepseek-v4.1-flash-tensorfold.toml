@@ -3,7 +3,8 @@ runtime = "tensorfold-dsv41-1x"
 vendor = "deepseek"
 architecture = "moe"
 input = ["text"]
-# For trying by name: run it with Omarchy in Tiny (omarchy system tiny), since it leaves about 4 GiB free there; its quality at 1.55 bits is unmeasured.
+# For trying by name: it fits only with Omarchy in Tiny (omarchy system tiny on), where it leaves about 4 GiB free, and
+# its quality at 1.55 bits is unmeasured.
 experimental = true
 
 [[hardware]]
@@ -27,13 +28,14 @@ license = "mit"
 files = ["model-00047-of-00048.safetensors", "model-00048-of-00048.safetensors", "model.safetensors.index.json", "config.json"]
 dest = "engram"
 
-# 107.6 GiB of weights, and 113 GiB once loaded with its KV pool, CUDA graphs and workspaces; it takes up to
-# one more in use. Measured with Omarchy in Tiny (Hyprland alone), where 3.6 GiB stayed free at the lowest; beside the full
-# desktop it is untested, and large apps don't fit next to it. The recipe's 1M window and images need a headless Spark.
+# 107.6 GiB of weights, 113 GiB once loaded with its KV pool, CUDA graphs and workspaces, and 114 at its peak in use.
+# Measured with Omarchy in Tiny (Hyprland alone), where 3.6 GiB stayed free at the lowest. The full desktop's 8 GiB
+# reserve doesn't fit beside it, so it runs only in Tiny, and large apps don't fit next to it. The recipe's 1M window and images need a headless Spark.
 [[variant]]
 ctx = 262144
-peak_ram_gib = 113
-peak_gpu_gib = 113
+peak_ram_gib = 114
+peak_gpu_gib = 114
+tiny_reserve_gib = 6
 
 [sampling]
 temperature = 1.0

@@ -13,6 +13,6 @@ checked = [
   "acceptance (2026-12-24): on a 128 GB DGX Spark running Omarchy in Tiny (Hyprland alone), read-only root, /models and /prepared, CapEff 0, no-new-privileges and the GPU through CDI; loads in 210 s; outbound connections fail",
   "acceptance (2026-12-24): rejects requests with no key or a wrong one (401), and keeps the key out of its arguments",
   "acceptance (2026-12-24): answers with and without reasoning, makes two parallel tool calls and a required one, follows a JSON schema, finds a code in a 131K-token prompt, answers four streams at once, and resumes three interleaved conversations from its cache",
-  "memory (2026-12-24): 113.1 GiB at load; 3.6 GiB stayed available through the benchmark and 3.9 through the 131K-token prompt and four streams, with Omarchy in Tiny; not measured beside the full desktop. The server's own pressure guard warns from 3.5 GiB",
+  "memory (2026-12-24): 113.1 GiB at load and about 114 at its peak; 3.6 GiB stayed available through the benchmark and 3.9 through the 131K-token prompt and four streams, with Omarchy in Tiny; not measured beside the full desktop. The server's own pressure guard warns from 3.5 GiB",
   "behavior: io_uring is not allowed in the container, so Engram's rows are read by 64 threads; benchmarks match the recipe's own setup with io_uring. A local build of the same Containerfile stopped in 3.8 s",
 ]

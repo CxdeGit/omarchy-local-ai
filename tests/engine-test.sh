@@ -351,6 +351,28 @@ check("the reduced reserve follows the N1x platform and still requires adequate 
       a.fits(qwen_variant, bounded_n1x, bounded_gb10["gpus"][0])[0]
       and not a.fits(qwen_variant, dict(bounded_gb10, ram_gib=bounded_n1x["ram_gib"]), bounded_gb10["gpus"][0])[0]
       and not a.fits(qwen_variant, dict(bounded_n1x, ram_gib=25), bounded_gpu)[0])
+tiny_id = "deepseek-v4.1-flash-tensorfold"
+tiny_recipe = bounded_spark_catalog.recipes[tiny_id]
+tiny_variant = tiny_recipe["variant"][0]
+real_spark = dict(bounded_gb10, ram_gib=121.92, gpus=[dict(bounded_gb10["gpus"][0], family="nvidia-gb10", memory_gib=121.92, max_memory_gib=121.92)])
+spark_in_tiny = dict(real_spark, tiny=True)
+desktop_ok, desktop_reason = a.fits(tiny_variant, real_spark, real_spark["gpus"][0])
+check("the one-Spark DeepSeek fits in Tiny only", a.fits(tiny_variant, spark_in_tiny, real_spark["gpus"][0])[0] and not desktop_ok)
+check("the full desktop's refusal points to Tiny", "plus 8 GiB" in desktop_reason and "omarchy system tiny on" in desktop_reason, desktop_reason)
+smaller_ok, smaller_reason = a.fits(tiny_variant, dict(spark_in_tiny, ram_gib=119.9), real_spark["gpus"][0])
+check("Tiny still keeps its own reserve, and no hint where Tiny wouldn't help", not smaller_ok and "plus 6 GiB" in smaller_reason and "tiny on" not in smaller_reason, smaller_reason)
+plain_variant = {key: value for key, value in tiny_variant.items() if key != "tiny_reserve_gib"}
+check("Tiny changes nothing for a variant without its own reserve", not a.fits(plain_variant, spark_in_tiny, real_spark["gpus"][0])[0])
+check("a Tiny reserve is for experimental recipes",
+      any("only for experimental" in error for error in a.validate_recipe(tiny_id, dict(tiny_recipe, experimental=False), bounded_spark_catalog.runtimes)))
+for bad_reserve in (5.9, 8.1, True, "6"):
+  check(f"a Tiny reserve of {bad_reserve!r} is refused",
+        any("tiny_reserve_gib: must be from 6 to 8" in error for error in
+            a.validate_recipe(tiny_id, dict(tiny_recipe, variant=[dict(tiny_variant, tiny_reserve_gib=bad_reserve)]), bounded_spark_catalog.runtimes)))
+with tempfile.TemporaryDirectory() as runtime_dir, patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime_dir}):
+  before_marker = a.tiny_session()
+  Path(runtime_dir, "omarchy-tiny").touch()
+  check("Tiny is read from this boot's marker", not before_marker and a.tiny_session() and a.machine_profile().get("tiny") is True)
 check("a non-experimental recipe must reserve at least 6 GiB on N1x",
       any("must be at least 6" in error for error in
           a.validate_recipe(spark_qwen, dict(qwen_recipe, variant=[dict(qwen_variant, n1x_desktop_reserve_gib=5)]),
