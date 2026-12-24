@@ -35,7 +35,6 @@ dest = "engram"
 ctx = 262144
 peak_ram_gib = 114
 peak_gpu_gib = 114
-tiny_reserve_gib = 6
 
 [sampling]
 temperature = 1.0

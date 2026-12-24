@@ -106,7 +106,7 @@ RAM. A measurement on the machine's class is not needed; it gives the panel spee
 also checks current free RAM and GPU memory. Static fit reserves 8 GiB for the desktop.
 Variants sized for N1x laptops can set `n1x_desktop_reserve_gib` for the Linux-visible RAM left after firmware reservations. Regular recipes need an N1x measurement and must reserve at least 6 GiB when they set this field. Experimental recipes can set a smaller positive reserve.
 
-An experimental variant measured with Omarchy in Tiny (Hyprland alone) can set `tiny_reserve_gib`, from 6 to 8, to leave less than the 8 GiB there. The full desktop still reserves 8, so a recipe that needs the smaller reserve is refused outside Tiny, with a pointer to it.
+In Tiny (Hyprland alone), the reserve is 6 GiB for every recipe, and an AMD or Intel GPU's memory limit can rise to match. A model that fits only there is refused on the full desktop, both to set up and to start, with a pointer to Tiny. A paired machine keeps the reserve of the mode it runs itself.
 
 The 32 GB RTX Spark class recommends Qwen4 35B-A3B IQ3_XXS first for text and Voice replies, with Inkling 2 Mini IQ3_S at 64K as the alternative. The measured 128K Qwen4 preset leaves 6.39 GiB outside the model on the capped N1x. The Voice first-clause timing in `best.toml` was measured at 32K for Qwen4.
 

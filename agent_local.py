@@ -53,7 +53,7 @@ KEY_ENV = "OMARCHY_LOCAL_KEY"
 KEY_PLACEHOLDER = "@OMARCHY_LOCAL_KEY@"
 RESERVE_GIB = 8
 N1X_MIN_RESERVE_GIB = 6
-TINY_MIN_RESERVE_GIB = 6
+TINY_RESERVE_GIB = 6
 # Recipes left out of the listings and the recommendations: kept for trying by name, or no longer offered.
 HIDDEN_FLAGS = ("experimental", "retired")
 # This engine's own entry script, which the units and detached setups it writes run by path.
@@ -656,21 +656,26 @@ def _uma_vram_gib(gpu):
   return 0
 
 
-def gpu_memory_ceiling_gib(gpu, ram_gib):
+def desktop_reserve_gib(tiny):
+  """The RAM no model may count on: less in Tiny, which runs Hyprland alone."""
+  return TINY_RESERVE_GIB if tiny else RESERVE_GIB
+
+
+def gpu_memory_ceiling_gib(gpu, ram_gib, tiny=False):
   """The most memory this GPU can be given to address: a unified AMD GPU's cap can rise to its
   BIOS UMA carve-out plus all of Linux-visible RAM but the desktop's reserve (since BIOS carves
   UMA VRAM out before Linux computes MemTotal, so vram_gib and GTT are disjoint), an Intel one's
   to the three quarters Mesa lets it address (xe sizes its own share at all of RAM, so the
   kernel's page limit is all that holds it lower), any other GPU has what it has."""
   if gpu["vendor"] == "amd" and gpu.get("unified"):
-    return round(max(gpu["memory_gib"], _uma_vram_gib(gpu) + max(0, ram_gib - RESERVE_GIB)), 2)
+    return round(max(gpu["memory_gib"], _uma_vram_gib(gpu) + max(0, ram_gib - desktop_reserve_gib(tiny))), 2)
   if gpu["vendor"] == "intel" and gpu.get("unified"):
-    return round(max(gpu["memory_gib"], min(ram_gib * INTEL_MEMORY_SHARE, ram_gib - RESERVE_GIB)), 2)
+    return round(max(gpu["memory_gib"], min(ram_gib * INTEL_MEMORY_SHARE, ram_gib - desktop_reserve_gib(tiny))), 2)
   return gpu["memory_gib"]
 
 
-def gpu_pages_limit(ram_bytes):
-  return max(0, ram_bytes - RESERVE_GIB * 2**30) // os.sysconf("SC_PAGE_SIZE")
+def gpu_pages_limit(ram_bytes, tiny=False):
+  return max(0, ram_bytes - desktop_reserve_gib(tiny) * 2**30) // os.sysconf("SC_PAGE_SIZE")
 
 
 def pending_pages_limit():
@@ -705,7 +710,7 @@ def raise_gpu_memory(variant, gpu, detach=False):
     return
   if variant["peak_gpu_gib"] <= gpu["memory_gib"] or variant["peak_gpu_gib"] > gpu.get("max_memory_gib", gpu["memory_gib"]):
     return
-  pages = gpu_pages_limit(meminfo().get("MemTotal", 0))
+  pages = gpu_pages_limit(meminfo().get("MemTotal", 0), tiny_session())
   limit_gib = gib(pages * os.sysconf("SC_PAGE_SIZE")) + _uma_vram_gib(gpu)
   if int(_read(TTM_PAGES_LIMIT, "0") or 0) >= pages:
     hint = ": amdgpu.gttsize on the kernel command line may be holding it lower" if gpu["vendor"] == "amd" else ""
@@ -742,11 +747,12 @@ def machine_profile():
   mem = meminfo()
   ram = gib(mem.get("MemTotal", 0))
   platform = platform_name()
+  tiny = tiny_session()
   gpus = amd_gpus()
   for gpu in gpus:
-    gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram)
+    gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram, tiny)
   for gpu in intel_gpus(ram):
-    gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram)
+    gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram, tiny)
     gpus.append(gpu)
   if platform in NVIDIA_UNIFIED_FAMILIES:
     # CUDA runtimes need NVIDIA_DRIVER_FLOOR; a driver that can't be read is left empty and allowed.
@@ -757,7 +763,7 @@ def machine_profile():
   uma_vram = sum(_uma_vram_gib(gpu) for gpu in gpus)
   profile = {"platform": platform, "ram_gib": round(ram, 2),
              "ram_class": ram_class(ram + uma_vram, spark=platform in NVIDIA_UNIFIED_FAMILIES), "gpus": gpus}
-  if tiny_session():
+  if tiny:
     profile["tiny"] = True
   pair = cached_pair(profile)
   if pair:
@@ -923,7 +929,8 @@ def node():
   name = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True).stdout.strip()
   mem = {line.split(":")[0]: int(line.split()[1]) * 1024 for line in open("/proc/meminfo") if line.split()[1:2]}
   return {"gpu": name, "ram_total": mem.get("MemTotal", 0), "ram_available": mem.get("MemAvailable", 0),
-          "ram_free": mem.get("MemFree", 0) + gpu_reclaim(mem, mem.get("MemFree", 0)), "home": os.path.expanduser("~"), "host": os.uname().nodename}
+          "ram_free": mem.get("MemFree", 0) + gpu_reclaim(mem, mem.get("MemFree", 0)), "home": os.path.expanduser("~"), "host": os.uname().nodename,
+          "tiny": os.path.isfile(f"/run/user/{os.getuid()}/omarchy-tiny")}
 def data_dir():
   home = os.path.expanduser("~")
   share = os.path.join(home, ".local", "share", "omarchy")
@@ -1441,12 +1448,6 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
           errors.append(f"{at}.n1x_desktop_reserve_gib: must be at least {N1X_MIN_RESERVE_GIB} on non-experimental recipes")
         if not any(family == "nvidia-n1x" for family, _ in seen_hw):
           errors.append(f"{at}.n1x_desktop_reserve_gib: requires an N1x measurement on non-experimental recipes")
-    if "tiny_reserve_gib" in variant:
-      reserve = variant["tiny_reserve_gib"]
-      if type(reserve) not in (int, float) or not TINY_MIN_RESERVE_GIB <= reserve <= RESERVE_GIB:
-        errors.append(f"{at}.tiny_reserve_gib: must be from {TINY_MIN_RESERVE_GIB} to {RESERVE_GIB}")
-      if not recipe.get("experimental"):
-        errors.append(f"{at}.tiny_reserve_gib: only for experimental recipes")
     cpu_rt = runtime_is_cpu(runtime) or not runtime
     if (not isinstance(variant.get("peak_gpu_gib"), (int, float)) or isinstance(variant.get("peak_gpu_gib"), bool)
         or (variant["peak_gpu_gib"] < 0 if cpu_rt else variant["peak_gpu_gib"] <= 0)):
@@ -1804,30 +1805,44 @@ def runtime_supports(runtime, gpu):
 
 
 def fits(variant, profile, gpu):
-  """Static fit of a variant on this machine: (ok, reason)."""
+  """Static fit of a variant on this machine, as Omarchy runs now: (ok, reason)."""
+  tiny = bool(profile.get("tiny"))
+  ok, reason = _fits(variant, profile, gpu, tiny)
+  if not ok and not tiny and _fits(variant, profile, gpu, True)[0]:
+    reason += "; it fits in Tiny (omarchy system tiny on)"
+  return ok, reason
+
+
+def check_tiny_only(variant, profile, gpu):
+  """Refuses a start on the full desktop of a model set up in Tiny that fits only there: what's
+  free right now doesn't tell, as the desktop grows after the model has loaded."""
+  if not profile.get("tiny"):
+    ok, reason = fits(variant, profile, gpu)
+    if not ok and _fits(variant, profile, gpu, True)[0]:
+      raise LocalError(f"The model {reason}", short="Fits only in Tiny")
+
+
+def _fits(variant, profile, gpu, tiny):
   # Judged by the most the GPU can be given: use raises a cap that's lower.
   ceiling = gpu.get("max_memory_gib", gpu["memory_gib"])
+  if tiny:
+    ceiling = max(ceiling, gpu_memory_ceiling_gib(gpu, profile["ram_gib"], True))
   if variant["peak_gpu_gib"] > 0 and variant["peak_gpu_gib"] > ceiling:
     return False, f"needs {variant['peak_gpu_gib']:g} GiB GPU-addressable memory, this GPU has {ceiling:.1f}"
   if discrete_variant(variant) and not discrete_gpu(gpu):
     return False, f"sized for a discrete GPU's own {variant['peak_gpu_gib']:g} GiB of VRAM"
   uma = _uma_vram_gib(gpu)
   total_ram = profile["ram_gib"] + uma
-  reserve = RESERVE_GIB
+  host_reserve = reserve = desktop_reserve_gib(tiny)
   # The firmware reservation belongs to the laptop platform.
   if profile.get("platform") == "aarch64-n1x" and gpu.get("unified") and gpu_class(gpu["family"]) == "nvidia-gb10":
-    reserve = variant.get("n1x_desktop_reserve_gib", RESERVE_GIB)
-  # Tiny runs no shell, so an experimental recipe may leave it less.
-  tiny_reserve = min(reserve, variant.get("tiny_reserve_gib", reserve))
-  if profile.get("tiny"):
-    reserve = tiny_reserve
+    reserve = min(reserve, variant.get("n1x_desktop_reserve_gib", reserve))
   if variant["peak_ram_gib"] + reserve > total_ram:
-    hint = "; it fits in Tiny (omarchy system tiny on)" if variant["peak_ram_gib"] + tiny_reserve <= total_ram else ""
-    return False, f"needs {variant['peak_ram_gib']:g} GiB RAM plus {reserve:g} GiB for the desktop, this machine has {total_ram:.1f}{hint}"
+    return False, f"needs {variant['peak_ram_gib']:g} GiB RAM plus {reserve:g} GiB for the desktop, this machine has {total_ram:.1f}"
   if uma > 0:
     host_ram = max(0, variant["peak_ram_gib"] - max(0, variant["peak_gpu_gib"]))
-    if host_ram + RESERVE_GIB > profile["ram_gib"]:
-      return False, f"needs {host_ram:g} GiB host RAM plus {RESERVE_GIB} GiB for the desktop, this machine has {profile['ram_gib']:.1f}"
+    if host_ram + host_reserve > profile["ram_gib"]:
+      return False, f"needs {host_ram:g} GiB host RAM plus {host_reserve} GiB for the desktop, this machine has {profile['ram_gib']:.1f}"
   return True, ""
 
 
@@ -3811,8 +3826,8 @@ def make_room(variant, gpu, profile, keep):
   peer_gap = 0.0
   if gpu.get("nodes") == 2:
     pair_limits(gpu["peer"])
-    peer_avail = gib(pair_python(gpu["peer"], "node()", timeout=10)["ram_available"])
-    peer_gap = max(0.0, variant["peak_ram_gib"] + RESERVE_GIB - peer_avail)
+    node = pair_python(gpu["peer"], "node()", timeout=10)
+    peer_gap = max(0.0, variant["peak_ram_gib"] + desktop_reserve_gib(node.get("tiny")) - gib(node["ram_available"]))
   available, gpu_free = free_memory(gpu)
   uma_free = _uma_vram_free_gib(gpu)
   ram_gap = max(0.0, start_needs_gib(variant) - available)
@@ -4021,10 +4036,11 @@ def peer_headroom(peer, variant):
   # Fit counts the reserve against this machine's RAM only, so the peer's is kept here.
   node = pair_python(peer, "node()", timeout=10)
   available = gib(node["ram_available"])
-  need = variant["peak_ram_gib"] + RESERVE_GIB
+  reserve = desktop_reserve_gib(node.get("tiny"))
+  need = variant["peak_ram_gib"] + reserve
   if available < need:
     raise LocalError(
-      f"Not enough free memory on the peer {node['host']}: rank 1 needs {variant['peak_ram_gib']:g} GiB plus {RESERVE_GIB} GiB, {available:.1f} GiB are free there.",
+      f"Not enough free memory on the peer {node['host']}: rank 1 needs {variant['peak_ram_gib']:g} GiB plus {reserve} GiB, {available:.1f} GiB are free there.",
       short=f"{NOT_ENOUGH_MEMORY} on {node['host']} (needs {need:g} GiB)",
     )
   # Rank 1 loads through CUDA too, so the peer's cache goes the same way, as best it can.
@@ -5326,6 +5342,10 @@ def start_fit(manifest, profile):
     return False, error.short
   if variant["peak_gpu_gib"] > 0 and variant["peak_gpu_gib"] > gpu["memory_gib"]:
     return False, gpu_short_error(variant, gpu).short
+  try:
+    check_tiny_only(variant, profile, gpu)
+  except LocalError as error:
+    return False, error.short
   available, gpu_free = free_memory(gpu)
   if _has_headroom(variant, available, gpu_free, _uma_vram_free_gib(gpu)):
     return True, ""
@@ -5378,7 +5398,7 @@ def add_clip_lengths(record, catalog, profile, pending=None):
     others = {other_id: held for other_id, held in holding.items() if other_id != rid}
     room = gpu["memory_gib"] - sum(peak_gpu for other_card, peak_gpu, _ in others.values() if other_card == card)
     if gpu.get("unified"):
-      room = min(room, profile["ram_gib"] + _uma_vram_gib(gpu) - RESERVE_GIB - sum(peak_ram for _, _, peak_ram in others.values()))
+      room = min(room, profile["ram_gib"] + _uma_vram_gib(gpu) - desktop_reserve_gib(profile.get("tiny")) - sum(peak_ram for _, _, peak_ram in others.values()))
     elif gpu.get("vendor") == "nvidia":
       _, gpu_free = free_memory(gpu)
       managed_used = sum(
@@ -6144,7 +6164,9 @@ def _start(args, catalog, profile):
   try:
     if voice_requested_ms is not None:
       variant, (before_ram, before_gpu) = admit_voice_variant(manifest["recipe"], variant, profile, gpu, variant.get("ctx"))
+      check_tiny_only(variant, profile, gpu)
     else:
+      check_tiny_only(variant, profile, gpu)
       if getattr(args, "make_room", False) and make_room(variant, gpu, profile, keep=rid):
         write_status(catalog, profile, {rid: "activating"})
       before_ram, before_gpu = check_headroom(variant, gpu)

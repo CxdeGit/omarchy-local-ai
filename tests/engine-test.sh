@@ -29,6 +29,8 @@ from unittest.mock import MagicMock, mock_open, patch
 
 sys.path.insert(0, os.environ["ENGINE_ROOT"])
 import agent_local as a
+# The machine running these tests may be in Tiny itself.
+real_tiny_session, a.tiny_session = a.tiny_session, lambda: False
 import runpy
 bench = SimpleNamespace(**runpy.run_path(str(Path(os.environ["ENGINE_ROOT"]) / "tools/bench")))
 
@@ -361,18 +363,50 @@ check("the one-Spark DeepSeek fits in Tiny only", a.fits(tiny_variant, spark_in_
 check("the full desktop's refusal points to Tiny", "plus 8 GiB" in desktop_reason and "omarchy system tiny on" in desktop_reason, desktop_reason)
 smaller_ok, smaller_reason = a.fits(tiny_variant, dict(spark_in_tiny, ram_gib=119.9), real_spark["gpus"][0])
 check("Tiny still keeps its own reserve, and no hint where Tiny wouldn't help", not smaller_ok and "plus 6 GiB" in smaller_reason and "tiny on" not in smaller_reason, smaller_reason)
-plain_variant = {key: value for key, value in tiny_variant.items() if key != "tiny_reserve_gib"}
-check("Tiny changes nothing for a variant without its own reserve", not a.fits(plain_variant, spark_in_tiny, real_spark["gpus"][0])[0])
-check("a Tiny reserve is for experimental recipes",
-      any("only for experimental" in error for error in a.validate_recipe(tiny_id, dict(tiny_recipe, experimental=False), bounded_spark_catalog.runtimes)))
-for bad_reserve in (5.9, 8.1, True, "6"):
-  check(f"a Tiny reserve of {bad_reserve!r} is refused",
-        any("tiny_reserve_gib: must be from 6 to 8" in error for error in
-            a.validate_recipe(tiny_id, dict(tiny_recipe, variant=[dict(tiny_variant, tiny_reserve_gib=bad_reserve)]), bounded_spark_catalog.runtimes)))
+for tiny_mode, reserve in ((False, 8), (True, 6)):
+  mode_spark = dict(real_spark, tiny=tiny_mode)
+  check(f"every recipe leaves {reserve} GiB {'in Tiny' if tiny_mode else 'on the full desktop'}",
+        a.fits({"peak_ram_gib": 121.9 - reserve, "peak_gpu_gib": 0}, mode_spark, real_spark["gpus"][0])[0]
+        and not a.fits({"peak_ram_gib": 122 - reserve, "peak_gpu_gib": 0}, mode_spark, real_spark["gpus"][0])[0])
+check("an N1x recipe's smaller reserve still counts in Tiny", a.fits(qwen_variant, dict(bounded_n1x, tiny=True), bounded_gpu)[0])
+with patch.object(a, "free_memory", return_value=(118.0, 118.0)):
+  check("the panel refuses on the desktop a model that fits only in Tiny, whatever is free",
+        a.start_fit({"variant": tiny_variant, "gpu": "nvidia-gb10"}, real_spark) == (False, "Fits only in Tiny")
+        and a.start_fit({"variant": tiny_variant, "gpu": "nvidia-gb10"}, spark_in_tiny) == (True, ""))
+raises("so does a start, naming Tiny", lambda: a.check_tiny_only(tiny_variant, real_spark, real_spark["gpus"][0]), "omarchy system tiny on")
+check("a start in Tiny, and one that Tiny wouldn't help, are left to the other checks",
+      a.check_tiny_only(tiny_variant, spark_in_tiny, real_spark["gpus"][0]) is None
+      and a.check_tiny_only(dict(tiny_variant, peak_ram_gib=200), real_spark, real_spark["gpus"][0]) is None)
+tiny_manifest = {"recipe_id": tiny_id, "recipe": tiny_recipe, "variant": tiny_variant, "gpu": "nvidia-gb10"}
+for make_room in (False, True):
+  with patch.object(a, "resolve_model", return_value=tiny_manifest), patch.object(a, "unit_active", return_value=False), patch.object(a, "repair_unit_hooks"), \
+       patch.object(a, "clear_error"), patch.object(a, "write_status"), patch.object(a, "evict_idle_weights"), patch.object(a, "record_error") as recorded, \
+       patch.object(a, "make_room") as roomed, patch.object(a, "check_headroom") as headroom:
+    raises(f"models start{' --make-room' if make_room else ''} on the desktop refuses it",
+           lambda: a._start(SimpleNamespace(recipe=tiny_id, make_room=make_room), bounded_spark_catalog, real_spark), "it fits in Tiny")
+    check("before stopping other models", not roomed.called and not headroom.called and recorded.call_args.args == (tiny_id, "Fits only in Tiny"))
+tiny_halo = {"vendor": "amd", "family": "amd-strix-halo", "memory_gib": 31.6, "unified": True, "max_memory_gib": 54}
+halo_machine = {"platform": "x86", "ram_gib": 62.0, "gpus": [tiny_halo]}
+halo_variant = {"peak_ram_gib": 55.5, "peak_gpu_gib": 55.5}
+check("an AMD GPU's limit follows Tiny too",
+      a.gpu_memory_ceiling_gib(tiny_halo, 62.0) == 54 and a.gpu_memory_ceiling_gib(tiny_halo, 62.0, True) == 56
+      and a.fits(halo_variant, dict(halo_machine, tiny=True), tiny_halo)[0] and "tiny on" in a.fits(halo_variant, halo_machine, tiny_halo)[1]
+      and a.gpu_pages_limit(62 * 2**30, True) - a.gpu_pages_limit(62 * 2**30) == 2 * 2**30 // os.sysconf("SC_PAGE_SIZE"))
+for peer_tiny, admitted in ((True, True), (False, False), (None, False)):
+  peer_node = {"ram_available": 107 * 2**30, "ram_free": 107 * 2**30, "host": "spark-2"} | ({} if peer_tiny is None else {"tiny": peer_tiny})
+  with patch.object(a, "pair_python", return_value=peer_node):
+    try:
+      a.peer_headroom("peer", {"peak_ram_gib": 100})
+      went = True
+    except a.LocalError:
+      went = False
+  check(f"a peer keeps its own mode's reserve (tiny: {peer_tiny})", went == admitted)
 with tempfile.TemporaryDirectory() as runtime_dir, patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime_dir}):
-  before_marker = a.tiny_session()
+  before_marker = real_tiny_session()
   Path(runtime_dir, "omarchy-tiny").touch()
-  check("Tiny is read from this boot's marker", not before_marker and a.tiny_session() and a.machine_profile().get("tiny") is True)
+  check("Tiny is read from this boot's marker", not before_marker and real_tiny_session())
+  with patch.object(a, "tiny_session", real_tiny_session):
+    check("and the machine's profile says so", a.machine_profile().get("tiny") is True)
 check("a non-experimental recipe must reserve at least 6 GiB on N1x",
       any("must be at least 6" in error for error in
           a.validate_recipe(spark_qwen, dict(qwen_recipe, variant=[dict(qwen_variant, n1x_desktop_reserve_gib=5)]),
