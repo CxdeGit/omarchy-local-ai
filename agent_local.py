@@ -7381,6 +7381,22 @@ def held_ram_gib(rid, manifest):
   return observed.get("ram_used_gib") or (manifest.get("variant") or {}).get("peak_ram_gib") or 0
 
 
+def held_uma_gib(rid, manifest, profile):
+  """What a model's unit holds in the BIOS-carved UMA VRAM of a unified GPU, which a stop
+  returns to the pool free_memory counts as RAM; 0 on any other card, whose VRAM returns to
+  the card instead."""
+  try:
+    gpu = model_gpu(profile, manifest)
+  except LocalError:
+    return 0.0
+  if not gpu.get("unified"):
+    return 0.0
+  cgroup = unit_props(rid, "ControlGroup").get("ControlGroup")
+  if not cgroup:
+    return 0.0
+  return round(gib(gpu_held_vram_bytes(cgroup, gpu)), 1)
+
+
 def fleet_plan(catalog, profile, preset, probe=True):
   """Where each model of a preset would go now and what that leaves: models already running stay
   counted where they are, and a model of this fleet that runs gives its memory back to be placed
@@ -7476,6 +7492,7 @@ def fleet_plan(catalog, profile, preset, probe=True):
   # reading: a model that idled may have let much of the reading go.
   ram_need = 0.0
   ram_freed = 0.0
+  uma_freed = 0.0
   gpu_start = 0.0
   for instance in instances:
     if not instance["running"]:
@@ -7488,14 +7505,19 @@ def fleet_plan(catalog, profile, preset, probe=True):
     ram_need += instance["ram_gib"]
     gpu_start += instance["need_gib"]
     ram_freed += held_ram_gib(instance["id"], manifest)
+    uma_freed += held_uma_gib(instance["id"], manifest, profile)
   for rid in plan["replaces"]:
-    ram_freed += held_ram_gib(rid, load_model(rid) or {})
-  plan["ram"]["available_gib"] += ram_freed
+    manifest = load_model(rid) or {}
+    ram_freed += held_ram_gib(rid, manifest)
+    uma_freed += held_uma_gib(rid, manifest, profile)
+  plan["ram"]["available_gib"] += ram_freed + uma_freed
   plan["ram"]["need_gib"] = ram_need
   # A unified GPU's free VRAM counts as RAM above, but host-only allocations can't use it: as
   # _has_headroom does at a start, the members' GPU memory is charged against the carveout first,
-  # and the rest of their RAM must be host RAM that is free then.
-  uma_free = max((_uma_vram_free_gib(card) for card in cards if card.get("unified")), default=0.0)
+  # and the rest of their RAM must be host RAM that is free then. A stopping member's UMA VRAM
+  # returns to the pool free_memory counts as RAM, so it is credited there -- and to the
+  # carveout, where it can host GPU memory but no host-only allocation.
+  uma_free = max((_uma_vram_free_gib(card) for card in cards if card.get("unified")), default=0.0) + uma_freed
   host_free = max(0.0, plan["ram"]["available_gib"] - uma_free)
   host_need = max(0.0, ram_need - min(uma_free, gpu_start))
   plan["members"] = [{key: instance[key] for key in ("id", "recipe", "role", "new", "running", "need_gib", "ram_gib", "ctx", "settings", "gpu", "card")}

@@ -947,7 +947,7 @@ check("fleets are offered with 24 GiB across cards or 48 GiB unified, and not be
       and "needs 48 GiB" in a.fleet_unavailable(uma(32)) and a.fleet_unavailable(uma(64)) == "")
 fleet_preset = {"id": "f", "name": "F", "member": [{"recipe": "worker", "role": "worker", "count": 2, "ctx": 32768},
                                                    {"recipe": "lead", "role": "lead"}]}
-def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None, profile=None, ram=24.0, model_ram=None, observed=None, held=None, uma=None):
+def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None, profile=None, ram=24.0, model_ram=None, observed=None, held=None, uma=None, uma_held=None):
   needs = needs or {"lead": 9, "worker": 7.5}
   model_ram = model_ram or {}
   models = {rid: {"recipe_id": rid, "variant": {"peak_gpu_gib": needs[rid], "peak_ram_gib": model_ram.get(rid, 2)}} for rid in needs}
@@ -961,9 +961,10 @@ def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=N
        patch.object(a, "chosen_settings", side_effect=lambda manifest, catalog, settings: ((runtimes or {}).get(manifest["recipe_id"], {"gpus": ["amd"]}),
                                                                                    dict(manifest["variant"], ctx=settings.get("ctx", 65536)), None, {}, None)), \
        patch.object(a, "free_memory", side_effect=lambda card: (ram, frees[card["render_node"]])), \
-       patch.object(a, "unit_props", side_effect=lambda rid, *names: {"ControlGroup": f"/cg/{rid}"} if held and rid in held else {}), \
-       patch.object(a, "_anon_gtt_bytes", side_effect=lambda cg, *args, **kwargs: ((held[cg.rsplit("/", 1)[-1]] * 2**30, []) if cg else (0, []))), \
+       patch.object(a, "unit_props", side_effect=lambda rid, *names: {"ControlGroup": f"/cg/{rid}"} if (held and rid in held) or (uma_held and rid in uma_held) else {}), \
+       patch.object(a, "_anon_gtt_bytes", side_effect=lambda cg, *args, **kwargs: (((held or {}).get(cg.rsplit("/", 1)[-1], 0) * 2**30, []) if cg else (0, []))), \
        patch.object(a, "_uma_vram_free_gib", side_effect=lambda gpu, *args, **kwargs: uma or 0.0), \
+       patch.object(a, "gpu_held_vram_bytes", side_effect=lambda cg, gpu, *args, **kwargs: (uma_held or {}).get(cg.rsplit("/", 1)[-1], 0) * 2**30 if cg else 0), \
        patch.object(a, "drives_display", side_effect=lambda card: card["render_node"] == "/dev/dri/renderD128"), \
        patch.object(a, "card_busy_percent", side_effect=lambda card: 90 if card["render_node"] in busy else 0):
     return a.fleet_plan(SimpleNamespace(), profile or rx_profile, fleet_preset)
@@ -1059,6 +1060,15 @@ fleet_uma = fleet_planned({"/dev/dri/renderD128": 30.0}, profile=halo_fleet, ram
                           needs={"lead": 3, "worker": 2}, model_ram={"lead": 12}, uma=16.0)
 check("a fleet doesn't approve RAM the UMA carveout can't host",
       not fleet_uma["fits"] and "Needs 9 GiB RAM outside the 16 GiB UMA carveout" in fleet_uma["reason"], str(fleet_uma))
+# What a stopping member held in the BIOS-carved UMA VRAM returns to the pool free_memory counts
+# as RAM: the preview credits it there, and to the carveout's host-side check, so a replacement
+# that fits once the running fleet stops is not rejected for the UMA its VRAM still holds.
+fleet_uma_return = fleet_planned({"/dev/dri/renderD128": 40.0}, running=["old"], profile=halo_fleet,
+                                 fleet={"members": [{"id": "old", "role": "lead", "gpu": 0}]},
+                                 ram=30.0, needs={"lead": 10, "worker": 10},
+                                 model_ram={"lead": 36, "worker": 2}, uma=10.0, uma_held={"old": 24.0})
+check("a preview counts the UMA VRAM a stopping member returns as free",
+      fleet_uma_return["fits"] and fleet_uma_return["replaces"] == ["old"], str(fleet_uma_return))
 # Under --json a start that has to wait on another command still prints one JSON document: the
 # lock's wait is said on the way, and stdout is the document alone.
 def fleet_json_start():
