@@ -17,6 +17,7 @@ import os
 import re
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1420,6 +1421,14 @@ check("prepare runs without network or capabilities, the file set read-only and 
       and f"{a.fileset_dir('prep', 'b' * 16)}:/models:ro" in prep_argv and f"{prep_dir}:/prepared" in prep_argv
       and prep_argv[-3:] == [prep_rt["image"], "/opt/prepare", "pack"], repr(prep_argv))
 check("prepare asks for the disk it fills, and stops one left running", disk.call_args.args[2] == 2 * 2**30 and ran.call_args.args[0] == ["podman", "rm", "-f", a.prepare_name("prep", 0)])
+check("a prepare container never has a server's name", not a.ID_RE.match(a.prepare_name("prep", 0)[len(a.UNIT_PREFIX):])
+      and a.ID_RE.match("prep-prepare0") and a.prepare_name("prep", 0) != a.unit_base("prep-prepare0"))
+prep_record = {"repo": "o/r", "revision": "c" * 40, "path": "m.gguf", "dest": "m.gguf", "size": 2**30, "sha256": "d" * 64, "license": "mit"}
+with patch.object(a, "download") as fetched, patch.object(a, "validate_files"), \
+     patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=4 * 2**30)):
+  raises("a download waits for room to prepare its files too",
+         lambda: a.materialize("prep", [prep_record], {}, after=2 * 2**30), "2.0 GiB to prepare them")
+  check("nothing is downloaded without that room", not fetched.called)
 os.makedirs(a.fileset_dir("prep", "b" * 16), exist_ok=True)
 os.makedirs(a.fileset_dir("prep", "b" * 16) + ".0123456789ab.rank0", exist_ok=True)
 with patch.object(a, "load_model", return_value={"runtime": prep_rt}):
@@ -2394,7 +2403,7 @@ with tempfile.TemporaryDirectory() as fake_overlay:
 # _use_setup pulls the runtime image in parallel with missing weight downloads, and cancels the sibling on failure.
 missing_file = [{"repo": "org/m", "revision": "a" * 40, "path": "model.gguf", "dest": "model.gguf", "size": 1024, "sha256": "c" * 64, "license": "mit"}]
 barrier = threading.Barrier(2, timeout=3)
-def par_materialize(rid_, files_, roles_, seed_, prog_, cancel=None):
+def par_materialize(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   barrier.wait()
   return "a" * 16
 def par_ensure_image(img_, prog_, expected_layers=None, rid=None, cancel=None):
@@ -2404,9 +2413,24 @@ with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine
   check("_use_setup runs weight downloads and runtime image pull concurrently", a.cmd_use([rid]) == 0)
 a.clear_installing(rid)
 
+# Setting up a model whose runtime prepares files asks for their room before the download, less what an earlier try wrote.
+prep_rt_id = cat.recipes[rid]["runtime"]
+prep_recipe_rt = dict(cat.runtimes[prep_rt_id], prepare={"command": ["/opt/prepare"], "gib": 3})
+for layers, how in (({"aaaaaaaaaaaa": 512}, "beside the image pull"), (None, "before the image pull")):
+  for wrote in (0, 1024):
+    prep_part = Path(a.rank_dir(rid, a.fileset_id(missing_file), 0, runtime=prep_recipe_rt))
+    if wrote:
+      prep_part.mkdir(parents=True, exist_ok=True)
+      (prep_part / "table").write_bytes(b"x" * wrote)
+    with patch.dict(cat.runtimes, {prep_rt_id: prep_recipe_rt}), patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine_profile", return_value=profile), patch.object(a, "compatibility", return_value=(variant, "")), patch.object(a, "load_model", return_value=None), patch.object(a, "preflight"), patch.object(a, "build_artifacts", return_value=(missing_file, {"model": "model.gguf"})), patch.object(a, "expected_image_layers", return_value=layers), patch.object(a, "ensure_image"), patch.object(a, "write_status"), patch.object(a, "materialize", side_effect=a.LocalError("stop here")) as asked:
+      raises(f"setup reaches the download {how}, {wrote} bytes prepared", lambda: a.cmd_use([rid]), "stop here")
+    check(f"the download {how} leaves room to prepare, {wrote} bytes prepared", asked.call_args.kwargs.get("after") == 3 * 2**30 - wrote, repr(asked.call_args))
+    a.clear_installing(rid)
+  shutil.rmtree(prep_part)
+
 # If weights fail during a parallel setup, the runtime image pull is cancelled and the weights error surfaces.
 img_saw_cancel = threading.Event()
-def fail_weights(rid_, files_, roles_, seed_, prog_, cancel=None):
+def fail_weights(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   raise a.LocalError("HF exploded")
 def wait_cancel_img(img_, prog_, expected_layers=None, rid=None, cancel=None):
   if cancel and cancel.wait(3):
@@ -2419,7 +2443,7 @@ a.clear_installing(rid)
 
 # If the image pull fails during a parallel setup, weights are cancelled and the pull error surfaces.
 weights_saw_cancel = threading.Event()
-def wait_cancel_weights(rid_, files_, roles_, seed_, prog_, cancel=None):
+def wait_cancel_weights(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   if cancel and cancel.wait(3):
     weights_saw_cancel.set()
     raise a._Cancelled()

@@ -2687,8 +2687,9 @@ def prune_filesets(rid, keep):
       pass
 
 
-def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
-  """Fetch a run's files and link them into their own file-set directory.
+def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None, after=0):
+  """Fetch a run's files and link them into their own file-set directory. after is the bytes the
+  setup writes once they're here, which must fit too before anything is downloaded.
   Returns the file set id the unit mounts."""
   validate_files(files, roles)
   # Destinations sharing a digest use the same blob and staging file.
@@ -2706,7 +2707,7 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
   if need:
     ensure_dir(data_dir())
     free = shutil.disk_usage(data_dir()).free
-    reserve = 2 * 2**30
+    reserve = 2 * 2**30 + after
     credits = {}
     if need + reserve > free:
       partials = {partial_path(record): record["size"] for record in missing}
@@ -2715,7 +2716,7 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
     remaining = need - sum(credits.values())
     restart_room = free - remaining - reserve
     if restart_room < 0:
-      raise LocalError(f"Need {gib(remaining):.1f} GiB for downloads plus 2 GiB reserve, {gib(free):.1f} GiB available in {data_dir()}")
+      raise LocalError(f"Need {gib(remaining):.1f} GiB for downloads plus {f'{gib(after):.1f} GiB to prepare them and ' if after else ''}2 GiB reserve, {gib(free):.1f} GiB available in {data_dir()}")
     restart_lock = threading.Lock()
 
     def reserve_restart(size):
@@ -4027,7 +4028,8 @@ def stream(argv, what):
 
 def prepare_name(rid, rank):
   """A prepare container's name, so remove can stop one a cancelled setup left running."""
-  return f"{UNIT_PREFIX}{rid}-prepare{rank}"
+  # No recipe ID holds a double dash, so this is never another recipe's server.
+  return f"{UNIT_PREFIX}{rid}--prepare{rank}"
 
 
 def need_disk(where, free, need):
@@ -5126,6 +5128,9 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
   # A first setup's download shows on its own row, an update's on the model's (update_progress).
   progress = Progress(rid=rid)
   image_plan = None
+  after = 0
+  if runtime.get("prepare"):
+    after = max(0, prepared_shortfall(rank_dir(rid, fileset_id(files), 0, runtime=runtime), runtime["prepare"]["gib"]))
   has_missing = any(not os.path.isfile(blob_path(record)) for record in files)
   if has_missing:
     image_plan = expected_image_layers(runtime["image"])
@@ -5146,7 +5151,7 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as image_pool:
       image_future = image_pool.submit(_pull_image)
       try:
-        fileset = materialize(rid, files, roles, args.seed, progress, cancel=stop_weights)
+        fileset = materialize(rid, files, roles, args.seed, progress, cancel=stop_weights, after=after)
       except _Cancelled:
         # The image pull failed and cancelled the weights download; surface the pull's error.
         image_future.result()
@@ -5160,7 +5165,7 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
         raise
       image_future.result()
   else:
-    fileset = materialize(rid, files, roles, args.seed, progress)
+    fileset = materialize(rid, files, roles, args.seed, progress, after=after)
     if fresh:
       # Until the manifest exists, removal knows the image from the record.
       update_installing(rid, image=runtime["image"])
