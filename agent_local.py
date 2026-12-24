@@ -6101,6 +6101,9 @@ def pending_update(manifest, catalog, profile):
                             or runtime.get("warmup") != manifest["runtime"].get("warmup")
                             # What the agent overlays are written from, beside the server's own settings.
                             or recipe.get("reasoning_efforts") != manifest["recipe"].get("reasoning_efforts")
+                            # Which cards a model may spread over is a placement capability the unit
+                            # doesn't carry, so the comparison below can't see it change.
+                            or runtime.get("split_cards") != manifest["runtime"].get("split_cards")
                             or render_container(rid, recipe, dict(runtime, image=manifest["image"]), variant, *setup)
                             != render_container(rid, manifest["recipe"], dict(manifest["runtime"], image=manifest["image"]), manifest["variant"], *setup))
   except (LocalError, KeyError, TypeError):
@@ -6917,11 +6920,16 @@ def _start(args, catalog, profile):
 
 def settings_runtime(manifest, catalog):
   """A model's runtime with its settings. A setup from before its runtime had settings takes them
-  from the catalog while the image is the same."""
+  from the catalog while the image is the same, and so does one from before its runtime could
+  split a model over several cards."""
   runtime = manifest["runtime"]
   current = catalog.runtimes.get(manifest["runtime_id"]) or {}
-  if "settings" not in runtime and current.get("image") == runtime.get("image") and current.get("settings"):
-    return dict(runtime, settings=current["settings"])
+  if current.get("image") != runtime.get("image"):
+    return runtime
+  if "settings" not in runtime and current.get("settings"):
+    runtime = dict(runtime, settings=current["settings"])
+  if "split_cards" not in runtime and current.get("split_cards"):
+    runtime = dict(runtime, split_cards=True)
   return runtime
 
 
@@ -7071,8 +7079,9 @@ def cmd_settings(argv):
   apply = plan.changed and not args.dry_run
   if apply:
     # Chosen again from the setup as it is once the lock is held, which an update may have
-    # changed meanwhile; under --json, what it says on the way goes to stderr.
-    with Lock(), contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout):
+    # changed meanwhile; under --json, what it says on the way -- the lock's wait included -- goes
+    # to stderr, so stdout is the document alone.
+    with contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout), Lock():
       plan = settings_plan(args, catalog, profile)
       apply = plan.changed
       if apply:
@@ -7342,6 +7351,13 @@ def card_number(profile, card):
   return numbers[0] if numbers else 0
 
 
+def member_moves(manifest, variant, saved, card):
+  """Whether a fleet start would stop and start this member again: its settings changed from what
+  it was set up with, or it is placed on a card other than the one it is pinned to."""
+  return (variant != manifest["variant"] or saved != (manifest.get("settings") or {})
+          or card != manifest.get("pin"))
+
+
 def fleet_plan(catalog, profile, preset, probe=True):
   """Where each model of a preset would go now and what that leaves: models already running stay
   counted where they are, and a model of this fleet that runs gives its memory back to be placed
@@ -7377,12 +7393,13 @@ def fleet_plan(catalog, profile, preset, probe=True):
     original = load_model(rid)
     manifest = load_model(instance["id"]) if not instance["new"] else original
     try:
-      runtime, variant, _, _, _ = chosen_settings(manifest, catalog, instance["settings"])
+      runtime, variant, base, saved, shape = chosen_settings(manifest, catalog, instance["settings"])
     except LocalError as error:
       plan["reason"] = f"{rid}: {error}"
       return plan
     instance.update(need_gib=variant["peak_gpu_gib"], ram_gib=variant["peak_ram_gib"], ctx=variant.get("ctx"),
-                    running=not instance["new"] and unit_active(instance["id"]), runtime=runtime)
+                    running=not instance["new"] and unit_active(instance["id"]), runtime=runtime,
+                    variant=variant, saved=saved)
   room = {}
   for card in cards:
     available, free = free_memory(card)
@@ -7400,10 +7417,10 @@ def fleet_plan(catalog, profile, preset, probe=True):
     manifest = load_model(rid)
     if not manifest or not unit_active(rid):
       continue
+    # What it holds now, measured or estimated: the live reading already left it out, so the plan
+    # gives back what is really there, not an estimate of what it could hold. A member placed
+    # again is charged its own estimate below.
     used = (manifest.get("observed") or {}).get("gpu_used_gib") or manifest["variant"]["peak_gpu_gib"]
-    # One placed again is charged its estimate below, so it gives back at least that.
-    if rid in staying:
-      used = max(used, manifest["variant"]["peak_gpu_gib"])
     # Placement is kept for discrete cards; a unified GPU's model is on the GPU it was set up for.
     keys = manifest.get("placement") or [card_id(card) for card in gpu_cards(model_gpu(profile, manifest))]
     for card_key in keys:
@@ -7416,8 +7433,6 @@ def fleet_plan(catalog, profile, preset, probe=True):
       entry["free_gib"] -= over
       entry["room_gib"] -= over
   plan["replaces"] = [rid for rid in replaced if unit_active(rid)]
-  ram_need = sum(instance["ram_gib"] for instance in instances if not instance["running"])
-  plan["ram"]["need_gib"] = ram_need
   order = sorted(instances, key=lambda instance: (-instance["need_gib"], instance["role"] != "lead"))
   short = None
   for instance in order:
@@ -7430,6 +7445,29 @@ def fleet_plan(catalog, profile, preset, probe=True):
     entry = min(fitting, key=lambda entry: (entry["room_gib"], entry["display"]))
     entry["room_gib"] -= instance["need_gib"]
     instance.update(gpu=entry["gpu"], card=card_id(entry["card"]))
+  # A member that runs is stopped and started again when its settings change or the plan places it
+  # on another card than the one it is pinned to, so it needs its RAM once more; what those
+  # restarters and the models this fleet replaces held is free by the time any member starts. One
+  # that runs with its settings and its card unchanged keeps its place and its RAM, which the live
+  # reading still counts.
+  ram_need = 0.0
+  ram_freed = 0.0
+  for instance in instances:
+    if not instance["running"]:
+      ram_need += instance["ram_gib"]
+      continue
+    manifest = load_model(instance["id"]) or {}
+    if manifest.get("variant") and not member_moves(manifest, instance["variant"], instance["saved"], instance["card"]):
+      continue
+    ram_need += instance["ram_gib"]
+    ram_freed += ((manifest.get("observed") or {}).get("ram_used_gib")
+                  or (manifest.get("variant") or {}).get("peak_ram_gib") or 0)
+  for rid in plan["replaces"]:
+    manifest = load_model(rid) or {}
+    ram_freed += ((manifest.get("observed") or {}).get("ram_used_gib")
+                  or (manifest.get("variant") or {}).get("peak_ram_gib") or 0)
+  plan["ram"]["available_gib"] += ram_freed
+  plan["ram"]["need_gib"] = ram_need
   plan["members"] = [{key: instance[key] for key in ("id", "recipe", "role", "new", "running", "need_gib", "ram_gib", "ctx", "settings", "gpu", "card")}
                      for instance in order]
   plan["cards"] = [{key: entry[key] for key in ("gpu", "display", "busy", "free_gib")} | {"left_gib": round(max(0.0, entry["room_gib"]), 1)}
@@ -7483,7 +7521,7 @@ def fleet_start(catalog, profile, preset):
         rid = make_copy(member["recipe"], catalog, profile)["recipe_id"]
       manifest = resolve_model(rid)
       runtime, variant, base, saved, shape = chosen_settings(manifest, catalog, member["settings"])
-      changed = variant != manifest["variant"] or saved != (manifest.get("settings") or {}) or member["card"] != manifest.get("pin")
+      changed = member_moves(manifest, variant, saved, member["card"])
       if changed:
         save_settings(rid, runtime, variant, base, saved, shape, member["card"], profile)
         if unit_active(rid):
@@ -7589,8 +7627,9 @@ def cmd_fleet(argv):
     return 0
   if args.spec:
     write_atomic(custom_fleet_path(), json.dumps(preset, indent=2) + "\n")
-  # Under --json, what it says on the way goes to stderr, so stdout is one JSON document.
-  with Lock(), contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout):
+  # Under --json, what it says on the way -- the lock's wait included -- goes to stderr, so stdout
+  # is one JSON document.
+  with contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout), Lock():
     fleet = fleet_start(catalog, profile, preset)
   if args.json:
     print(json.dumps(fleet, indent=2))

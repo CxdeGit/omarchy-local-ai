@@ -947,23 +947,33 @@ check("fleets are offered with 24 GiB across cards or 48 GiB unified, and not be
       and "needs 48 GiB" in a.fleet_unavailable(uma(32)) and a.fleet_unavailable(uma(64)) == "")
 fleet_preset = {"id": "f", "name": "F", "member": [{"recipe": "worker", "role": "worker", "count": 2, "ctx": 32768},
                                                    {"recipe": "lead", "role": "lead"}]}
-def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None, profile=None):
+def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None, profile=None, ram=24.0, model_ram=None, observed=None):
   needs = needs or {"lead": 9, "worker": 7.5}
-  models = {rid: {"recipe_id": rid, "variant": {"peak_gpu_gib": needs[rid], "peak_ram_gib": 2}} for rid in needs}
-  models["old"] = {"recipe_id": "old", "variant": {"peak_gpu_gib": 9, "peak_ram_gib": 2}, "observed": {"gpu_used_gib": 8},
+  model_ram = model_ram or {}
+  models = {rid: {"recipe_id": rid, "variant": {"peak_gpu_gib": needs[rid], "peak_ram_gib": model_ram.get(rid, 2)}} for rid in needs}
+  models["old"] = {"recipe_id": "old", "variant": {"peak_gpu_gib": 9, "peak_ram_gib": model_ram.get("old", 2)}, "observed": {"gpu_used_gib": 8},
                    "placement": ["/dev/dri/renderD129"]}
+  for rid, seen in (observed or {}).items():
+    models[rid] = dict(models.get(rid) or {"recipe_id": rid, "variant": {"peak_gpu_gib": needs.get(rid, 9), "peak_ram_gib": 2}}, observed=seen)
   with patch.object(a, "load_model", side_effect=lambda rid: models.get(rid)), patch.object(a, "copies_of", return_value=[]), \
        patch.object(a, "unit_active", side_effect=lambda rid: rid in running), patch.object(a, "running_models", return_value=set(running)), \
        patch.object(a, "load_fleet", return_value=fleet), \
        patch.object(a, "chosen_settings", side_effect=lambda manifest, catalog, settings: ((runtimes or {}).get(manifest["recipe_id"], {"gpus": ["amd"]}),
                                                                                    dict(manifest["variant"], ctx=settings.get("ctx", 65536)), None, {}, None)), \
-       patch.object(a, "free_memory", side_effect=lambda card: (24.0, frees[card["render_node"]])), \
+       patch.object(a, "free_memory", side_effect=lambda card: (ram, frees[card["render_node"]])), \
        patch.object(a, "drives_display", side_effect=lambda card: card["render_node"] == "/dev/dri/renderD128"), \
        patch.object(a, "card_busy_percent", side_effect=lambda card: 90 if card["render_node"] in busy else 0):
     return a.fleet_plan(SimpleNamespace(), profile or rx_profile, fleet_preset)
 halo_fleet = {"gpus": [{"vendor": "amd", "family": "amd-strix-halo", "unified": True, "memory_gib": 64.0, "render_node": "/dev/dri/renderD128"}]}
 halo_again = fleet_planned({"/dev/dri/renderD128": 20.0}, running=("lead", "worker"), profile=halo_fleet)
 check("a fleet running on a unified GPU gives its memory back to be placed again", halo_again["fits"], str(halo_again["reason"]))
+# The live reading already left out what a restarting member held, so the plan gives back what it
+# held -- measured -- and not an estimate of what it could hold: a member that used less than its
+# peak must not be charged the difference on top of the room it really takes up.
+fleet_overstate = fleet_planned({"/dev/dri/renderD128": 17.0}, running=("lead",), profile=halo_fleet,
+                                observed={"lead": {"gpu_used_gib": 4.0}})
+check("a restarting member gives back the memory it held, not an estimate of what it could hold",
+      not fleet_overstate["fits"] and "No card has room for worker #2" in fleet_overstate["reason"], str(fleet_overstate))
 fleet_unrunnable = fleet_planned({"/dev/dri/renderD128": 15.8, "/dev/dri/renderD129": 15.8}, runtimes={"lead": {"gpus": ["nvidia-discrete"]}})
 check("a fleet member goes only on a card its runtime can run on",
       not fleet_unrunnable["fits"] and next(m for m in fleet_unrunnable["members"] if m["id"] == "lead")["gpu"] is None, str(fleet_unrunnable["reason"]))
@@ -1020,6 +1030,44 @@ fleet_replacing = fleet_planned({"/dev/dri/renderD128": 14.4, "/dev/dri/renderD1
                                 fleet={"members": [{"id": "old", "role": "lead", "gpu": 1}]})
 check("deploying a fleet counts the memory of the one it replaces as free, and stops it",
       fleet_replacing["fits"] and fleet_replacing["replaces"] == ["old"], str(fleet_replacing["reason"]))
+# The models a fleet replaces are stopped before any member starts, so the RAM they held is free
+# by then: a replacement that fits once they stop must not be rejected for the RAM they still hold.
+fleet_replacing_ram = fleet_planned({"/dev/dri/renderD128": 14.4, "/dev/dri/renderD129": 7.8}, running=["old"],
+                                    fleet={"members": [{"id": "old", "role": "lead", "gpu": 1}]},
+                                    ram=5.0, model_ram={"old": 20})
+check("a fleet counts the RAM the models it replaces free as free",
+      fleet_replacing_ram["fits"] and fleet_replacing_ram["replaces"] == ["old"], str(fleet_replacing_ram["reason"]))
+# A member the fleet restarts needs its RAM once more, and what it held is only free once it
+# stops: the preview counts the restarted member's RAM against the RAM that is free then.
+fleet_ram_restart = fleet_planned({"/dev/dri/renderD128": 30.0}, running=("lead",), profile=halo_fleet,
+                                  ram=14.0, model_ram={"lead": 12}, observed={"lead": {"gpu_used_gib": 9.0, "ram_used_gib": 4.0}})
+check("a fleet counts the RAM its restarting members need again",
+      not fleet_ram_restart["fits"] and "Needs 16 GiB RAM plus 8 GiB" in fleet_ram_restart["reason"], str(fleet_ram_restart["reason"]))
+# Under --json a start that has to wait on another command still prints one JSON document: the
+# lock's wait is said on the way, and stdout is the document alone.
+def fleet_json_start():
+  out, err = io.StringIO(), io.StringIO()
+  class WaitingLock:
+    def __enter__(self):
+      a.say("Another omarchy models command is running; waiting for it")
+      return self
+    def __exit__(self, *exc):
+      return False
+  with patch.object(a, "load_catalog", return_value=SimpleNamespace(fleets={}, runtimes={}, recipes={})), \
+       patch.object(a, "machine_profile", return_value=rx_profile), \
+       patch.object(a, "fleet_preset", return_value=fleet_preset), \
+       patch.object(a, "Lock", WaitingLock), \
+       patch.object(a, "fleet_start", return_value={"preset": "f", "name": "F", "members": []}), \
+       contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    a.cmd_fleet(["start", "f", "--yes", "--json"])
+  return out.getvalue(), err.getvalue()
+fleet_out, fleet_err = fleet_json_start()
+try:
+  fleet_json = json.loads(fleet_out)
+except ValueError:
+  fleet_json = None
+check("a fleet start under --json keeps the lock's wait off stdout",
+      fleet_json == {"preset": "f", "name": "F", "members": []} and "waiting for it" in fleet_err, fleet_out + fleet_err)
 with patch.object(a, "load_model", return_value=None):
   fleet_missing = a.fleet_plan(SimpleNamespace(), rx_profile, fleet_preset)
 check("a fleet needs its recipes set up first", not fleet_missing["fits"] and fleet_missing["missing"] == ["lead", "worker"], str(fleet_missing))
@@ -1214,6 +1262,10 @@ check("a setup from before its runtime had settings takes the catalog's while th
       a.settings_runtime(old_manifest, SimpleNamespace(runtimes={"set": set_rt}))["settings"] == set_rt["settings"]
       and "settings" not in a.settings_runtime(old_manifest, SimpleNamespace(runtimes={"set": dict(set_rt, image="other")}))
       and "settings" not in a.settings_runtime(old_manifest, SimpleNamespace(runtimes={})))
+old_split = {k: v for k, v in old_rt.items() if k != "split_cards"}
+check("a setup from before its runtime could split takes that from the catalog while the image is the same",
+      a.settings_runtime({"runtime_id": "set", "runtime": old_split}, SimpleNamespace(runtimes={"set": set_rt})).get("split_cards") is True
+      and "split_cards" not in a.settings_runtime({"runtime_id": "set", "runtime": old_split}, SimpleNamespace(runtimes={"set": dict(set_rt, image="other")})))
 check("NVIDIA cards never pool with AMD or Intel ones",
       [g["family"] for g in a.combined_gpus([rx_a, nv_cards[1], nv_cards[2]])] == ["nvidia-rtx4090+nvidia-rtx5090"]
       and a.combined_gpus([rx_a, nv_cards[1]]) == [])
@@ -2422,6 +2474,11 @@ check("only the key can map a file argument", any("only the key" in error for er
 override_keyfile = dict(recipe, server={"args": ["--api-key-file=/models/other"]})
 check("recipe args cannot override the key file", any("is set by Omarchy" in error for error in a.validate_recipe("model", override_keyfile, {"server": keyfile})))
 check("a new warm-up is an update", update_for(recipe, dict(runtime, warmup={"prompts": 1, "pieces": 20000})) == {"image": False, "weights": False, "settings": True, "download_bytes": None})
+# Which cards a model may spread over is a placement capability the unit doesn't carry, so only
+# this comparison sees it change -- and an update is what carries it into the manifest.
+split_update = update_for(recipe, dict(runtime, split_cards=True))
+check("a runtime that learned to split a model over cards is an update",
+      bool(split_update) and split_update["settings"], str(split_update))
 check("a recipe the catalog dropped has no update", a.pending_update(manifest, SimpleNamespace(recipes={}, runtimes={}), profile) is None)
 # A variant set up for the room a shared card had is kept: the larger one the catalog picks is no
 # update, until the recipe stops listing the one that was set up.
