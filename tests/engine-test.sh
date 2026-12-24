@@ -1565,6 +1565,19 @@ check("rank 1 starts on the peer as its user, with the head's command and the sa
       and f"/home/bob/.local/state/omarchy/agent-local/data/models/paired/{'e' * 16}.rank1:/state" in worker
       and worker[worker.index("f" * 64) + 1:][:2] == ["server", "serve"] and worker[-4:] == ["--host", "127.0.0.1", "--port", str(a.port_for("paired"))], repr(worker))
 os.unlink(a.pair_setup_path("paired"))
+# What the peer is sent runs there on its own, with nothing of this engine beside it.
+def alone(peer, command, input=None, timeout=60, check=True):
+  return a.subprocess.run(shlex.split(command), input=input, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, PATH=f"{peer_bin}:{os.environ['PATH']}"))
+peer_bin = Path(a.data_dir(), "peer-bin")
+peer_bin.mkdir(parents=True)
+(peer_bin / "nvidia-smi").write_text("#!/bin/sh\necho 'NVIDIA GB10'\n")
+(peer_bin / "nvidia-smi").chmod(0o755)
+with patch.object(a, "pair_ssh", side_effect=alone) as sent:
+  try:
+    peer_node = a.pair_python("bob@10.99.1.2", "node()")
+  except ValueError:
+    peer_node = {"error": alone("", *sent.call_args.args[1:], **sent.call_args.kwargs).stderr[-300:]}
+check("the peer's node() runs with only what it's sent", peer_node.get("gpu") == "NVIDIA GB10" and peer_node.get("ram_total", 0) > 0 and peer_node.get("ram_free", 0) > 0, repr(peer_node))
 # Setup copies the image (only when the peer lacks it) and the file set, and makes both ranks' state folders.
 ran = []
 def fake_run(argv, **kwargs):

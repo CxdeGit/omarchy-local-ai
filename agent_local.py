@@ -925,6 +925,13 @@ def reclaim_files(size):
     return True
   except OSError:
     return False
+def gpu_reclaim(mem, counted):
+  """GPUReclaim, up to the RAM that `counted` (MemAvailable or MemFree) leaves out. It can read
+  far above MemTotal, as about 129 GiB on a 32 GiB machine with two amdgpu cards."""
+  pooled = mem.get("GPUReclaim", 0)
+  if "MemTotal" not in mem:
+    return pooled
+  return max(0, min(pooled, mem["MemTotal"] - counted))
 def node():
   name = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True).stdout.strip()
   mem = {line.split(":")[0]: int(line.split()[1]) * 1024 for line in open("/proc/meminfo") if line.split()[1:2]}
@@ -938,6 +945,11 @@ def data_dir():
     return os.path.join(home, ".local", "state", "omarchy", "agent-local", "data")
   return os.path.join(share, "agent-local")
 '''
+
+# The same copy here: node() needs it wherever it runs.
+_FABRIC_SCOPE = {}
+exec(FABRIC_SIDE, _FABRIC_SCOPE)
+gpu_reclaim = _FABRIC_SCOPE["gpu_reclaim"]
 
 
 def _fabric(peer):
@@ -3683,15 +3695,6 @@ def _has_headroom(variant, available, gpu_free, uma_free=0.0):
   if uma_free > 0 and available - uma_free < _host_ram_need_gib(variant, uma_free):
     return False
   return variant["peak_gpu_gib"] <= 0 or gpu_free >= variant["peak_gpu_gib"]
-
-
-def gpu_reclaim(mem, counted):
-  """GPUReclaim, up to the RAM that `counted` (MemAvailable or MemFree) leaves out. It can read
-  far above MemTotal, as about 129 GiB on a 32 GiB machine with two amdgpu cards."""
-  pooled = mem.get("GPUReclaim", 0)
-  if "MemTotal" not in mem:
-    return pooled
-  return max(0, min(pooled, mem["MemTotal"] - counted))
 
 
 def free_memory(gpu):
