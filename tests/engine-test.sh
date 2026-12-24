@@ -1383,6 +1383,51 @@ check("the pair unit starts and stops rank 1 with itself, run by the engine's ow
       f"ExecStartPre={engine} link-worker start paired" in pair_text and f"ExecStopPost=-{engine} link-worker stop paired" in pair_text
       and a.ENGINE.startswith("/") and os.path.basename(a.ENGINE) == "omarchy-local-ai", pair_text)
 check("no unit hook goes through the PATH", "/usr/bin/env" not in pair_text and f"ExecStartPost=-{engine} status --write --started paired" in pair_text)
+
+# A single-machine runtime may make files from its file set before its first start: read-only at
+# /prepared, kept per image and command beside the file set, and dropped with it.
+prep_rt = copy.deepcopy(nv_rt)
+prep_rt["prepare"] = {"command": ["/opt/prepare", "pack"], "gib": 2}
+check("a runtime with a prepare step is accepted", not a.validate_runtime("prep", prep_rt), "\n".join(a.validate_runtime("prep", prep_rt)))
+for name, mutate, fragment in (
+  ("without its size", lambda r: r["prepare"].pop("gib"), "prepare: must be"),
+  ("with another field", lambda r: r["prepare"].update(network="host"), "prepare: must be"),
+  ("that isn't a table", lambda r: r.update(prepare=["pack"]), "prepare: must be"),
+  ("with an empty command", lambda r: r["prepare"].update(command=[]), "prepare.command"),
+  ("with a control character", lambda r: r["prepare"].update(command=["a\nb"]), "prepare.command[0]"),
+  ("with a size of true", lambda r: r["prepare"].update(gib=True), "prepare.gib"),
+):
+  changed = copy.deepcopy(prep_rt)
+  mutate(changed)
+  check(f"a prepare step {name} is rejected", any(fragment in e for e in a.validate_runtime("prep", changed)), "\n".join(a.validate_runtime("prep", changed)))
+check("a paired runtime can't also have a single machine's prepare step",
+      any("pair.prepare" in e for e in a.validate_runtime("pair", dict(pair_rt, prepare=prep_rt["prepare"]))))
+prep_folder = a.rank_folder("b" * 16, 0, prep_rt)
+prep_text = a.render_container("prep", single, prep_rt, single["variant"][0], {"model": "model"}, spark, "b" * 16)
+check("prepared files are mounted read-only, on the internal network",
+      f"models/prep/{prep_folder}:/prepared:ro" in prep_text and "Network=host" not in prep_text and "link-worker" not in prep_text, prep_text)
+check("a runtime without a prepare step mounts none",
+      "/prepared" not in a.render_container("prep", single, nv_rt, single["variant"][0], {"model": "model"}, spark, "b" * 16))
+check("a new image or command prepares its own files",
+      len({prep_folder, a.rank_folder("b" * 16, 0, dict(prep_rt, image=prep_rt["image"][:-1] + "x")),
+           a.rank_folder("b" * 16, 0, dict(prep_rt, prepare={"command": ["/opt/prepare", "other"], "gib": 2}))}) == 3)
+with patch.object(a, "need_disk") as disk, patch.object(a, "stream") as streamed, patch.object(a.subprocess, "run") as ran:
+  a.prepare_setup("prep", "b" * 16, prep_rt)
+prep_argv = streamed.call_args.args[0]
+prep_dir = a.rank_dir("prep", "b" * 16, 0, runtime=prep_rt)
+check("prepare runs without network or capabilities, the file set read-only and its folder writable",
+      prep_argv[prep_argv.index("--network") + 1] == "none" and "--read-only" in prep_argv and prep_argv[prep_argv.index("--cap-drop") + 1] == "all"
+      and f"{a.fileset_dir('prep', 'b' * 16)}:/models:ro" in prep_argv and f"{prep_dir}:/prepared" in prep_argv
+      and prep_argv[-3:] == [prep_rt["image"], "/opt/prepare", "pack"], repr(prep_argv))
+check("prepare asks for the disk it fills, and stops one left running", disk.call_args.args[2] == 2 * 2**30 and ran.call_args.args[0] == ["podman", "rm", "-f", a.prepare_name("prep", 0)])
+os.makedirs(a.fileset_dir("prep", "b" * 16), exist_ok=True)
+os.makedirs(a.fileset_dir("prep", "b" * 16) + ".0123456789ab.rank0", exist_ok=True)
+with patch.object(a, "load_model", return_value={"runtime": prep_rt}):
+  a.prune_filesets("prep", "b" * 16)
+check("pruning keeps the current prepared files and drops an older image's",
+      sorted(os.listdir(os.path.dirname(prep_dir))) == sorted(["b" * 16, prep_folder]), repr(os.listdir(os.path.dirname(prep_dir))))
+a.shutil.rmtree(os.path.dirname(prep_dir))
+
 # Units an older engine wrote reach it through Omarchy's wrapper on the PATH, or by another engine's
 # path, such as a checkout's; refresh and start point them at the engine running.
 a.write_atomic(a.models_dir() + "/paired.json", "{}")

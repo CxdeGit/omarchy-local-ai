@@ -1199,7 +1199,29 @@ def validate_runtime(rid, runtime, root=None):
       errors.append(f"{where}: key_on_cmdline needs shell = '/bin/bash' to substitute the key inside the container")
   if runtime.get("shell") and runtime.get("shell") != "/bin/bash":
     errors.append(f"{where}.shell: only /bin/bash is supported")
+  errors += validate_prepare(where, runtime)
   errors += validate_pair_runtime(where, runtime, run)
+  return errors
+
+
+def validate_prepare(where, runtime):
+  """What a single-machine runtime makes from its file set before the first start: the command its
+  image runs, and the disk it fills."""
+  if "prepare" not in runtime:
+    return []
+  prepare, errors = runtime["prepare"], []
+  if runtime.get("pair") is not None:
+    errors.append(f"{where}.prepare: a paired runtime names its own in pair.prepare")
+  if not isinstance(prepare, dict) or set(prepare) != {"command", "gib"}:
+    return errors + [f"{where}.prepare: must be {{ command = [...], gib = <disk it fills> }}"]
+  command, size = prepare["command"], prepare["gib"]
+  if not isinstance(command, list) or not command:
+    errors.append(f"{where}.prepare.command: must be a non-empty list")
+  else:
+    for index, part in enumerate(command):
+      _safe_string(part, f"{where}.prepare.command[{index}]", errors)
+  if not isinstance(size, (int, float)) or isinstance(size, bool) or size <= 0:
+    errors.append(f"{where}.prepare.gib: must be a positive number of GiB")
   return errors
 
 
@@ -2903,6 +2925,8 @@ def render_container(rid, recipe, runtime, variant, roles, gpu, fileset):
       f"PublishPort=127.0.0.1:{port}:{runtime['port']}",
       f"Volume={model_base}/{fileset}:/models:ro",
     ]
+    if runtime.get("prepare"):
+      lines.append(f"Volume={model_base}/{rank_folder(fileset, 0, runtime)}:/prepared:ro")
   if "file_arg" in key_mapping:
     lines.append(f"Secret={SECRET},type=mount,target={KEY_FILE},mode=0600")
   else:
@@ -3925,7 +3949,8 @@ def rank_generation(runtime):
   """A runtime with a prepare step keeps each rank's prepared files per image and prepare command:
   an update prepares a new generation while the running setup keeps reading its own, and the old
   one goes only once the new setup has started (prune_filesets)."""
-  prepare = (runtime or {}).get("pair", {}).get("prepare")
+  runtime = runtime or {}
+  prepare = runtime.get("pair", {}).get("prepare") or runtime.get("prepare", {}).get("command")
   if not prepare:
     return ""
   return hashlib.sha256(json.dumps([runtime["image"], prepare]).encode()).hexdigest()[:12]
@@ -4088,6 +4113,32 @@ def nodes_ram_gib(manifest, profile):
   return round(total, 1)
 
 
+def prepared_shortfall(folder, size_gib):
+  """The bytes a prepare step still has to write into folder."""
+  # lstat: the served model folder links into /models, which only resolves inside the container.
+  have = sum(os.lstat(os.path.join(d, f)).st_size for d, _, names in os.walk(folder) for f in names)
+  return size_gib * 2**30 - have
+
+
+def run_prepare(rid, models, folder, runtime, command, what):
+  """Runs a prepare command here: the file set read-only, its own folder writable, no network."""
+  stream(["podman", "run", "--rm", "--name", prepare_name(rid, 0), "--network", "none", *RANK_CONTAINER,
+          "-v", f"{models}:/models:ro", "-v", f"{folder}:/prepared", runtime["image"], *command], what)
+
+
+def prepare_setup(rid, fileset, runtime):
+  """What a single-machine runtime reads besides the file set, made before the first start and kept
+  like a pair's rank 0 folder: per image and command, dropped with its file set (prune_filesets)."""
+  prepare = runtime["prepare"]
+  folder = rank_dir(rid, fileset, 0, runtime=runtime)
+  ensure_dir(folder)
+  need_disk("this machine", shutil.disk_usage(folder).free, prepared_shortfall(folder, prepare["gib"]))
+  # One a cancelled setup left running would write the same files.
+  subprocess.run(["podman", "rm", "-f", prepare_name(rid, 0)], capture_output=True)
+  say(f"Preparing the model's files (up to {prepare['gib']:g} GiB, minutes the first time)")
+  run_prepare(rid, fileset_dir(rid, fileset), folder, runtime, prepare["command"], "Preparing the model's files")
+
+
 def pair_setup(rid, manifest, runtime, pair):
   """Everything both ranks read before the first start: rank 0's prepared inputs here, then the
   image, the file set and rank 1's prepared inputs on the peer."""
@@ -4108,9 +4159,7 @@ def pair_setup(rid, manifest, runtime, pair):
   q = shlex.quote
   # Before writing anything: the prepared files on each Spark, and the file set on the peer.
   prepared = runtime["pair"].get("prepared_gib", 0) * 2**30
-  # lstat: the served model folder links into /models, which only resolves inside the container.
-  have = sum(os.lstat(os.path.join(d, f)).st_size for d, _, names in os.walk(local_rank) for f in names)
-  need_disk("this machine", shutil.disk_usage(local_rank).free, prepared - have)
+  need_disk("this machine", shutil.disk_usage(local_rank).free, prepared_shortfall(local_rank, runtime["pair"].get("prepared_gib", 0)))
   # Only what this setup reuses counts as already there: its file set and its generation's rank
   # folder, not an older generation that stays until the new setup has started.
   target, peer_rank = peer_fileset_dir(pair, rid, fileset, peer_data), rank_dir(rid, fileset, 1, peer_data, runtime)
@@ -4119,9 +4168,7 @@ def pair_setup(rid, manifest, runtime, pair):
   need_disk(pair["host"], int(free), sum(record["size"] for record in manifest.get("files", [])) + prepared - int(present))
   if runtime["pair"].get("prepare"):
     say("Preparing rank 0's inputs here (minutes the first time)")
-    stream(["podman", "run", "--rm", "--name", prepare_name(rid, 0), "--network", "none", *RANK_CONTAINER,
-            "-v", f"{models}:/models:ro", "-v", f"{local_rank}:/prepared", runtime["image"], *prepare_command(runtime, 0)],
-           "Preparing rank 0")
+    run_prepare(rid, models, local_rank, runtime, prepare_command(runtime, 0), "Preparing rank 0")
   if pair_ssh(peer, f"podman image exists {q(ident)}", check=False).returncode != 0:
     say(f"Copying the runtime image to {pair['host']} over the link")
     save = subprocess.Popen(["podman", "save", runtime["image"]], stdout=subprocess.PIPE)
@@ -5144,6 +5191,8 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
     manifest["variant_for_room"] = True
   if runtime.get("pair"):
     pair_setup(rid, manifest, runtime, profile["pair"])
+  elif runtime.get("prepare"):
+    prepare_setup(rid, fileset, runtime)
   _, _, _, skipped = server_invocation(runtime, recipe, variant, roles, rid)
   if skipped:
     say(f"Note: runtime {recipe['runtime']} takes no {', '.join(skipped)} default; clients choose their own")
@@ -6190,6 +6239,9 @@ def cmd_remove(argv):
       setting_up = load_installing(rid) or setting_up
       if setting_up.get("pair"):
         pair_remove({"recipe_id": rid, "pair": setting_up["pair"]}, args.local_only)
+      else:
+        # A prepare step outlives the setup that ran it, and writes into the folder removed next.
+        subprocess.run(["podman", "rm", "-f", prepare_name(rid, 0)], capture_output=True)
       clear_installing(rid)
       freed, _ = _remove_files(rid, setting_up.get("image"))
       # Only this setup's half-downloaded files: others resume from theirs.
