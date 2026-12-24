@@ -947,7 +947,7 @@ check("fleets are offered with 24 GiB across cards or 48 GiB unified, and not be
       and "needs 48 GiB" in a.fleet_unavailable(uma(32)) and a.fleet_unavailable(uma(64)) == "")
 fleet_preset = {"id": "f", "name": "F", "member": [{"recipe": "worker", "role": "worker", "count": 2, "ctx": 32768},
                                                    {"recipe": "lead", "role": "lead"}]}
-def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None, profile=None, ram=24.0, model_ram=None, observed=None):
+def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=None, profile=None, ram=24.0, model_ram=None, observed=None, held=None, uma=None):
   needs = needs or {"lead": 9, "worker": 7.5}
   model_ram = model_ram or {}
   models = {rid: {"recipe_id": rid, "variant": {"peak_gpu_gib": needs[rid], "peak_ram_gib": model_ram.get(rid, 2)}} for rid in needs}
@@ -961,6 +961,9 @@ def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=N
        patch.object(a, "chosen_settings", side_effect=lambda manifest, catalog, settings: ((runtimes or {}).get(manifest["recipe_id"], {"gpus": ["amd"]}),
                                                                                    dict(manifest["variant"], ctx=settings.get("ctx", 65536)), None, {}, None)), \
        patch.object(a, "free_memory", side_effect=lambda card: (ram, frees[card["render_node"]])), \
+       patch.object(a, "unit_props", side_effect=lambda rid, *names: {"ControlGroup": f"/cg/{rid}"} if held and rid in held else {}), \
+       patch.object(a, "_anon_gtt_bytes", side_effect=lambda cg, *args, **kwargs: ((held[cg.rsplit("/", 1)[-1]] * 2**30, []) if cg else (0, []))), \
+       patch.object(a, "_uma_vram_free_gib", side_effect=lambda gpu, *args, **kwargs: uma or 0.0), \
        patch.object(a, "drives_display", side_effect=lambda card: card["render_node"] == "/dev/dri/renderD128"), \
        patch.object(a, "card_busy_percent", side_effect=lambda card: 90 if card["render_node"] in busy else 0):
     return a.fleet_plan(SimpleNamespace(), profile or rx_profile, fleet_preset)
@@ -1043,6 +1046,19 @@ fleet_ram_restart = fleet_planned({"/dev/dri/renderD128": 30.0}, running=("lead"
                                   ram=14.0, model_ram={"lead": 12}, observed={"lead": {"gpu_used_gib": 9.0, "ram_used_gib": 4.0}})
 check("a fleet counts the RAM its restarting members need again",
       not fleet_ram_restart["fits"] and "Needs 16 GiB RAM plus 8 GiB" in fleet_ram_restart["reason"], str(fleet_ram_restart["reason"]))
+# A model that idled may have let much of its startup reading go: what a stop reclaims is what its
+# cgroup holds now, and the plan credits that, not the reading.
+fleet_idle_ram = fleet_planned({"/dev/dri/renderD128": 14.4, "/dev/dri/renderD129": 14.4}, running=("lead",), ram=12.0,
+                               model_ram={"lead": 12}, observed={"lead": {"gpu_used_gib": 9.0, "ram_used_gib": 12.0}},
+                               held={"lead": 2.0})
+check("a model that let its startup reading go gives back what it holds now",
+      not fleet_idle_ram["fits"] and "Needs 16 GiB RAM plus 8 GiB" in fleet_idle_ram["reason"], str(fleet_idle_ram))
+# A unified GPU's free VRAM counts as RAM, but host-only allocations can't use it: the plan makes
+# the host-side check _start does, so it doesn't approve a start that rejects.
+fleet_uma = fleet_planned({"/dev/dri/renderD128": 30.0}, profile=halo_fleet, ram=24.0,
+                          needs={"lead": 3, "worker": 2}, model_ram={"lead": 12}, uma=16.0)
+check("a fleet doesn't approve RAM the UMA carveout can't host",
+      not fleet_uma["fits"] and "Needs 9 GiB RAM outside the 16 GiB UMA carveout" in fleet_uma["reason"], str(fleet_uma))
 # Under --json a start that has to wait on another command still prints one JSON document: the
 # lock's wait is said on the way, and stdout is the document alone.
 def fleet_json_start():

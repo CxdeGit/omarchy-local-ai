@@ -6431,13 +6431,12 @@ def _nvidia_compute_vram_bytes(pids, device=None):
   return total
 
 
-def held_bytes(cgroup, cgroup_root="/sys/fs/cgroup", proc="/proc"):
-  """What the processes of one cgroup hold now that the machine can't take back: their anonymous
-  memory, the GPU memory mapped from system RAM (GTT) that the driver charges to no cgroup,
-  counted once per GPU client however many descriptors, or processes forked after opening the
-  GPU, share it, and any discrete NVIDIA VRAM held by those processes (a discrete AMD card's VRAM
-  is charged as drm-memory-vram, which this leaves out like any VRAM). The file cache they read
-  weights through isn't held: the kernel counts it as available, and frees it under pressure."""
+def _anon_gtt_bytes(cgroup, cgroup_root="/sys/fs/cgroup", proc="/proc"):
+  """Anonymous memory and the GPU memory mapped from system RAM (GTT) that the driver charges to
+  no cgroup, counted once per GPU client however many descriptors, or processes forked after
+  opening the GPU, share it; and the cgroup's pids, for a driver's own VRAM count to follow.
+  The file cache processes read weights through isn't held: the kernel counts it as available,
+  and frees it under pressure."""
   base = os.path.join(cgroup_root, cgroup.lstrip("/"))
   held = 0
   for line in _read(os.path.join(base, "memory.stat")).splitlines():
@@ -6463,7 +6462,18 @@ def held_bytes(cgroup, cgroup_root="/sys/fs/cgroup", proc="/proc"):
       gtt = fields.get("drm-memory-gtt", "").split()
       if client and gtt and gtt[0].isdigit():
         clients[(fields.get("drm-pdev", ""), client)] = int(gtt[0]) * (1024 if gtt[1:] == ["KiB"] else 2**20 if gtt[1:] == ["MiB"] else 1)
-  return held + sum(clients.values()) + _nvidia_compute_vram_bytes(pids)
+  return held + sum(clients.values()), pids
+
+
+def held_bytes(cgroup, cgroup_root="/sys/fs/cgroup", proc="/proc"):
+  """What the processes of one cgroup hold now that the machine can't take back: their anonymous
+  memory, the GPU memory mapped from system RAM (GTT) that the driver charges to no cgroup,
+  counted once per GPU client however many descriptors, or processes forked after opening the
+  GPU, share it, and any discrete NVIDIA VRAM held by those processes (a discrete AMD card's VRAM
+  is charged as drm-memory-vram, which this leaves out like any VRAM). The file cache they read
+  weights through isn't held: the kernel counts it as available, and frees it under pressure."""
+  held, pids = _anon_gtt_bytes(cgroup, cgroup_root, proc)
+  return held + _nvidia_compute_vram_bytes(pids)
 
 
 def held_vram_bytes(cgroup, cgroup_root="/sys/fs/cgroup", device=None):
@@ -7358,6 +7368,19 @@ def member_moves(manifest, variant, saved, card):
           or card != manifest.get("pin"))
 
 
+def held_ram_gib(rid, manifest):
+  """What a model gives back when its unit stops: what its cgroup holds in host RAM now --
+  anonymous memory and GTT, not a card's VRAM -- or, with no cgroup to read, its startup reading
+  or its variant's peak. A model that idled may have let much of its startup reading go, and a
+  stop reclaims what it holds, not the reading."""
+  cgroup = unit_props(rid, "ControlGroup").get("ControlGroup")
+  if cgroup:
+    held, _ = _anon_gtt_bytes(cgroup)
+    return round(gib(held), 1)
+  observed = manifest.get("observed") or {}
+  return observed.get("ram_used_gib") or (manifest.get("variant") or {}).get("peak_ram_gib") or 0
+
+
 def fleet_plan(catalog, profile, preset, probe=True):
   """Where each model of a preset would go now and what that leaves: models already running stay
   counted where they are, and a model of this fleet that runs gives its memory back to be placed
@@ -7449,25 +7472,32 @@ def fleet_plan(catalog, profile, preset, probe=True):
   # on another card than the one it is pinned to, so it needs its RAM once more; what those
   # restarters and the models this fleet replaces held is free by the time any member starts. One
   # that runs with its settings and its card unchanged keeps its place and its RAM, which the live
-  # reading still counts.
+  # reading still counts. What a stop gives back is what its cgroup holds now, not its startup
+  # reading: a model that idled may have let much of the reading go.
   ram_need = 0.0
   ram_freed = 0.0
+  gpu_start = 0.0
   for instance in instances:
     if not instance["running"]:
       ram_need += instance["ram_gib"]
+      gpu_start += instance["need_gib"]
       continue
     manifest = load_model(instance["id"]) or {}
     if manifest.get("variant") and not member_moves(manifest, instance["variant"], instance["saved"], instance["card"]):
       continue
     ram_need += instance["ram_gib"]
-    ram_freed += ((manifest.get("observed") or {}).get("ram_used_gib")
-                  or (manifest.get("variant") or {}).get("peak_ram_gib") or 0)
+    gpu_start += instance["need_gib"]
+    ram_freed += held_ram_gib(instance["id"], manifest)
   for rid in plan["replaces"]:
-    manifest = load_model(rid) or {}
-    ram_freed += ((manifest.get("observed") or {}).get("ram_used_gib")
-                  or (manifest.get("variant") or {}).get("peak_ram_gib") or 0)
+    ram_freed += held_ram_gib(rid, load_model(rid) or {})
   plan["ram"]["available_gib"] += ram_freed
   plan["ram"]["need_gib"] = ram_need
+  # A unified GPU's free VRAM counts as RAM above, but host-only allocations can't use it: as
+  # _has_headroom does at a start, the members' GPU memory is charged against the carveout first,
+  # and the rest of their RAM must be host RAM that is free then.
+  uma_free = max((_uma_vram_free_gib(card) for card in cards if card.get("unified")), default=0.0)
+  host_free = max(0.0, plan["ram"]["available_gib"] - uma_free)
+  host_need = max(0.0, ram_need - min(uma_free, gpu_start))
   plan["members"] = [{key: instance[key] for key in ("id", "recipe", "role", "new", "running", "need_gib", "ram_gib", "ctx", "settings", "gpu", "card")}
                      for instance in order]
   plan["cards"] = [{key: entry[key] for key in ("gpu", "display", "busy", "free_gib")} | {"left_gib": round(max(0.0, entry["room_gib"]), 1)}
@@ -7484,6 +7514,9 @@ def fleet_plan(catalog, profile, preset, probe=True):
       plan["reason"] += f". Running outside this fleet: {', '.join(others)} (omarchy models stop <recipe>)"
   elif ram_need + RESERVE_GIB > plan["ram"]["available_gib"]:
     plan["reason"] = f"Needs {ram_need:g} GiB RAM plus {RESERVE_GIB:g} GiB for the desktop; {plan['ram']['available_gib']:.1f} GiB is free"
+  elif uma_free and host_need > host_free:
+    plan["reason"] = (f"Needs {host_need:g} GiB RAM outside the {uma_free:g} GiB UMA carveout; "
+                      f"{host_free:.1f} GiB is free")
   else:
     plan.update(fits=True, reason="")
   return plan
