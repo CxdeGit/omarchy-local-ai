@@ -17,6 +17,7 @@ import os
 import re
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,8 @@ from unittest.mock import MagicMock, mock_open, patch
 
 sys.path.insert(0, os.environ["ENGINE_ROOT"])
 import agent_local as a
+# The machine running these tests may be in Tiny itself.
+real_tiny_session, a.tiny_session = a.tiny_session, lambda: False
 import runpy
 bench = SimpleNamespace(**runpy.run_path(str(Path(os.environ["ENGINE_ROOT"]) / "tools/bench")))
 
@@ -350,6 +353,60 @@ check("the reduced reserve follows the N1x platform and still requires adequate 
       a.fits(qwen_variant, bounded_n1x, bounded_gb10["gpus"][0])[0]
       and not a.fits(qwen_variant, dict(bounded_gb10, ram_gib=bounded_n1x["ram_gib"]), bounded_gb10["gpus"][0])[0]
       and not a.fits(qwen_variant, dict(bounded_n1x, ram_gib=25), bounded_gpu)[0])
+tiny_id = "deepseek-v4.1-flash-tensorfold"
+tiny_recipe = bounded_spark_catalog.recipes[tiny_id]
+tiny_variant = tiny_recipe["variant"][0]
+real_spark = dict(bounded_gb10, ram_gib=121.92, gpus=[dict(bounded_gb10["gpus"][0], family="nvidia-gb10", memory_gib=121.92, max_memory_gib=121.92)])
+spark_in_tiny = dict(real_spark, tiny=True)
+desktop_ok, desktop_reason = a.fits(tiny_variant, real_spark, real_spark["gpus"][0])
+check("the one-Spark DeepSeek fits in Tiny only", a.fits(tiny_variant, spark_in_tiny, real_spark["gpus"][0])[0] and not desktop_ok)
+check("the full desktop's refusal points to Tiny", "plus 8 GiB" in desktop_reason and "omarchy system tiny on" in desktop_reason, desktop_reason)
+smaller_ok, smaller_reason = a.fits(tiny_variant, dict(spark_in_tiny, ram_gib=119.9), real_spark["gpus"][0])
+check("Tiny still keeps its own reserve, and no hint where Tiny wouldn't help", not smaller_ok and "plus 6 GiB" in smaller_reason and "tiny on" not in smaller_reason, smaller_reason)
+for tiny_mode, reserve in ((False, 8), (True, 6)):
+  mode_spark = dict(real_spark, tiny=tiny_mode)
+  check(f"every recipe leaves {reserve} GiB {'in Tiny' if tiny_mode else 'on the full desktop'}",
+        a.fits({"peak_ram_gib": 121.9 - reserve, "peak_gpu_gib": 0}, mode_spark, real_spark["gpus"][0])[0]
+        and not a.fits({"peak_ram_gib": 122 - reserve, "peak_gpu_gib": 0}, mode_spark, real_spark["gpus"][0])[0])
+check("an N1x recipe's smaller reserve still counts in Tiny", a.fits(qwen_variant, dict(bounded_n1x, tiny=True), bounded_gpu)[0])
+with patch.object(a, "free_memory", return_value=(118.0, 118.0)):
+  check("the panel refuses on the desktop a model that fits only in Tiny, whatever is free",
+        a.start_fit({"variant": tiny_variant, "gpu": "nvidia-gb10"}, real_spark) == (False, "Fits only in Tiny")
+        and a.start_fit({"variant": tiny_variant, "gpu": "nvidia-gb10"}, spark_in_tiny) == (True, ""))
+raises("so does a start, naming Tiny", lambda: a.check_tiny_only(tiny_variant, real_spark, real_spark["gpus"][0]), "omarchy system tiny on")
+check("a start in Tiny, and one that Tiny wouldn't help, are left to the other checks",
+      a.check_tiny_only(tiny_variant, spark_in_tiny, real_spark["gpus"][0]) is None
+      and a.check_tiny_only(dict(tiny_variant, peak_ram_gib=200), real_spark, real_spark["gpus"][0]) is None)
+tiny_manifest = {"recipe_id": tiny_id, "recipe": tiny_recipe, "variant": tiny_variant, "gpu": "nvidia-gb10"}
+for make_room in (False, True):
+  with patch.object(a, "resolve_model", return_value=tiny_manifest), patch.object(a, "unit_active", return_value=False), patch.object(a, "repair_unit_hooks"), \
+       patch.object(a, "clear_error"), patch.object(a, "write_status"), patch.object(a, "evict_idle_weights"), patch.object(a, "record_error") as recorded, \
+       patch.object(a, "make_room") as roomed, patch.object(a, "check_headroom") as headroom:
+    raises(f"models start{' --make-room' if make_room else ''} on the desktop refuses it",
+           lambda: a._start(SimpleNamespace(recipe=tiny_id, make_room=make_room), bounded_spark_catalog, real_spark), "it fits in Tiny")
+    check("before stopping other models", not roomed.called and not headroom.called and recorded.call_args.args == (tiny_id, "Fits only in Tiny"))
+tiny_halo = {"vendor": "amd", "family": "amd-strix-halo", "memory_gib": 31.6, "unified": True, "max_memory_gib": 54}
+halo_machine = {"platform": "x86", "ram_gib": 62.0, "gpus": [tiny_halo]}
+halo_variant = {"peak_ram_gib": 55.5, "peak_gpu_gib": 55.5}
+check("an AMD GPU's limit follows Tiny too",
+      a.gpu_memory_ceiling_gib(tiny_halo, 62.0) == 54 and a.gpu_memory_ceiling_gib(tiny_halo, 62.0, True) == 56
+      and a.fits(halo_variant, dict(halo_machine, tiny=True), tiny_halo)[0] and "tiny on" in a.fits(halo_variant, halo_machine, tiny_halo)[1]
+      and a.gpu_pages_limit(62 * 2**30, True) - a.gpu_pages_limit(62 * 2**30) == 2 * 2**30 // os.sysconf("SC_PAGE_SIZE"))
+for peer_tiny, admitted in ((True, True), (False, False), (None, False)):
+  peer_node = {"ram_available": 107 * 2**30, "ram_free": 107 * 2**30, "host": "spark-2"} | ({} if peer_tiny is None else {"tiny": peer_tiny})
+  with patch.object(a, "pair_python", return_value=peer_node):
+    try:
+      a.peer_headroom("peer", {"peak_ram_gib": 100})
+      went = True
+    except a.LocalError:
+      went = False
+  check(f"a peer keeps its own mode's reserve (tiny: {peer_tiny})", went == admitted)
+with tempfile.TemporaryDirectory() as runtime_dir, patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime_dir}):
+  before_marker = real_tiny_session()
+  Path(runtime_dir, "omarchy-tiny").touch()
+  check("Tiny is read from this boot's marker", not before_marker and real_tiny_session())
+  with patch.object(a, "tiny_session", real_tiny_session):
+    check("and the machine's profile says so", a.machine_profile().get("tiny") is True)
 check("a non-experimental recipe must reserve at least 6 GiB on N1x",
       any("must be at least 6" in error for error in
           a.validate_recipe(spark_qwen, dict(qwen_recipe, variant=[dict(qwen_variant, n1x_desktop_reserve_gib=5)]),
@@ -1383,6 +1440,59 @@ check("the pair unit starts and stops rank 1 with itself, run by the engine's ow
       f"ExecStartPre={engine} link-worker start paired" in pair_text and f"ExecStopPost=-{engine} link-worker stop paired" in pair_text
       and a.ENGINE.startswith("/") and os.path.basename(a.ENGINE) == "omarchy-local-ai", pair_text)
 check("no unit hook goes through the PATH", "/usr/bin/env" not in pair_text and f"ExecStartPost=-{engine} status --write --started paired" in pair_text)
+
+# A single-machine runtime may make files from its file set before its first start: read-only at
+# /prepared, kept per image and command beside the file set, and dropped with it.
+prep_rt = copy.deepcopy(nv_rt)
+prep_rt["prepare"] = {"command": ["/opt/prepare", "pack"], "gib": 2}
+check("a runtime with a prepare step is accepted", not a.validate_runtime("prep", prep_rt), "\n".join(a.validate_runtime("prep", prep_rt)))
+for name, mutate, fragment in (
+  ("without its size", lambda r: r["prepare"].pop("gib"), "prepare: must be"),
+  ("with another field", lambda r: r["prepare"].update(network="host"), "prepare: must be"),
+  ("that isn't a table", lambda r: r.update(prepare=["pack"]), "prepare: must be"),
+  ("with an empty command", lambda r: r["prepare"].update(command=[]), "prepare.command"),
+  ("with a control character", lambda r: r["prepare"].update(command=["a\nb"]), "prepare.command[0]"),
+  ("with a size of true", lambda r: r["prepare"].update(gib=True), "prepare.gib"),
+):
+  changed = copy.deepcopy(prep_rt)
+  mutate(changed)
+  check(f"a prepare step {name} is rejected", any(fragment in e for e in a.validate_runtime("prep", changed)), "\n".join(a.validate_runtime("prep", changed)))
+check("a paired runtime can't also have a single machine's prepare step",
+      any("pair.prepare" in e for e in a.validate_runtime("pair", dict(pair_rt, prepare=prep_rt["prepare"]))))
+prep_folder = a.rank_folder("b" * 16, 0, prep_rt)
+prep_text = a.render_container("prep", single, prep_rt, single["variant"][0], {"model": "model"}, spark, "b" * 16)
+check("prepared files are mounted read-only, on the internal network",
+      f"models/prep/{prep_folder}:/prepared:ro" in prep_text and "Network=host" not in prep_text and "link-worker" not in prep_text, prep_text)
+check("a runtime without a prepare step mounts none",
+      "/prepared" not in a.render_container("prep", single, nv_rt, single["variant"][0], {"model": "model"}, spark, "b" * 16))
+check("a new image or command prepares its own files",
+      len({prep_folder, a.rank_folder("b" * 16, 0, dict(prep_rt, image=prep_rt["image"][:-1] + "x")),
+           a.rank_folder("b" * 16, 0, dict(prep_rt, prepare={"command": ["/opt/prepare", "other"], "gib": 2}))}) == 3)
+with patch.object(a, "need_disk") as disk, patch.object(a, "stream") as streamed, patch.object(a.subprocess, "run") as ran:
+  a.prepare_setup("prep", "b" * 16, prep_rt)
+prep_argv = streamed.call_args.args[0]
+prep_dir = a.rank_dir("prep", "b" * 16, 0, runtime=prep_rt)
+check("prepare runs without network or capabilities, the file set read-only and its folder writable",
+      prep_argv[prep_argv.index("--network") + 1] == "none" and "--read-only" in prep_argv and prep_argv[prep_argv.index("--cap-drop") + 1] == "all"
+      and f"{a.fileset_dir('prep', 'b' * 16)}:/models:ro" in prep_argv and f"{prep_dir}:/prepared" in prep_argv
+      and prep_argv[-3:] == [prep_rt["image"], "/opt/prepare", "pack"], repr(prep_argv))
+check("prepare asks for the disk it fills, and stops one left running", disk.call_args.args[2] == 2 * 2**30 and ran.call_args.args[0] == ["podman", "rm", "-f", a.prepare_name("prep", 0)])
+check("a prepare container never has a server's name", not a.ID_RE.match(a.prepare_name("prep", 0)[len(a.UNIT_PREFIX):])
+      and a.ID_RE.match("prep-prepare0") and a.prepare_name("prep", 0) != a.unit_base("prep-prepare0"))
+prep_record = {"repo": "o/r", "revision": "c" * 40, "path": "m.gguf", "dest": "m.gguf", "size": 2**30, "sha256": "d" * 64, "license": "mit"}
+with patch.object(a, "download") as fetched, patch.object(a, "validate_files"), \
+     patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=4 * 2**30)):
+  raises("a download waits for room to prepare its files too",
+         lambda: a.materialize("prep", [prep_record], {}, after=2 * 2**30), "2.0 GiB to prepare them")
+  check("nothing is downloaded without that room", not fetched.called)
+os.makedirs(a.fileset_dir("prep", "b" * 16), exist_ok=True)
+os.makedirs(a.fileset_dir("prep", "b" * 16) + ".0123456789ab.rank0", exist_ok=True)
+with patch.object(a, "load_model", return_value={"runtime": prep_rt}):
+  a.prune_filesets("prep", "b" * 16)
+check("pruning keeps the current prepared files and drops an older image's",
+      sorted(os.listdir(os.path.dirname(prep_dir))) == sorted(["b" * 16, prep_folder]), repr(os.listdir(os.path.dirname(prep_dir))))
+a.shutil.rmtree(os.path.dirname(prep_dir))
+
 # Units an older engine wrote reach it through Omarchy's wrapper on the PATH, or by another engine's
 # path, such as a checkout's; refresh and start point them at the engine running.
 a.write_atomic(a.models_dir() + "/paired.json", "{}")
@@ -2349,7 +2459,7 @@ with tempfile.TemporaryDirectory() as fake_overlay:
 # _use_setup pulls the runtime image in parallel with missing weight downloads, and cancels the sibling on failure.
 missing_file = [{"repo": "org/m", "revision": "a" * 40, "path": "model.gguf", "dest": "model.gguf", "size": 1024, "sha256": "c" * 64, "license": "mit"}]
 barrier = threading.Barrier(2, timeout=3)
-def par_materialize(rid_, files_, roles_, seed_, prog_, cancel=None):
+def par_materialize(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   barrier.wait()
   return "a" * 16
 def par_ensure_image(img_, prog_, expected_layers=None, rid=None, cancel=None):
@@ -2359,9 +2469,24 @@ with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine
   check("_use_setup runs weight downloads and runtime image pull concurrently", a.cmd_use([rid]) == 0)
 a.clear_installing(rid)
 
+# Setting up a model whose runtime prepares files asks for their room before the download, less what an earlier try wrote.
+prep_rt_id = cat.recipes[rid]["runtime"]
+prep_recipe_rt = dict(cat.runtimes[prep_rt_id], prepare={"command": ["/opt/prepare"], "gib": 3})
+for layers, how in (({"aaaaaaaaaaaa": 512}, "beside the image pull"), (None, "before the image pull")):
+  for wrote in (0, 1024):
+    prep_part = Path(a.rank_dir(rid, a.fileset_id(missing_file), 0, runtime=prep_recipe_rt))
+    if wrote:
+      prep_part.mkdir(parents=True, exist_ok=True)
+      (prep_part / "table").write_bytes(b"x" * wrote)
+    with patch.dict(cat.runtimes, {prep_rt_id: prep_recipe_rt}), patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine_profile", return_value=profile), patch.object(a, "compatibility", return_value=(variant, "")), patch.object(a, "load_model", return_value=None), patch.object(a, "preflight"), patch.object(a, "build_artifacts", return_value=(missing_file, {"model": "model.gguf"})), patch.object(a, "expected_image_layers", return_value=layers), patch.object(a, "ensure_image"), patch.object(a, "write_status"), patch.object(a, "materialize", side_effect=a.LocalError("stop here")) as asked:
+      raises(f"setup reaches the download {how}, {wrote} bytes prepared", lambda: a.cmd_use([rid]), "stop here")
+    check(f"the download {how} leaves room to prepare, {wrote} bytes prepared", asked.call_args.kwargs.get("after") == 3 * 2**30 - wrote, repr(asked.call_args))
+    a.clear_installing(rid)
+  shutil.rmtree(prep_part)
+
 # If weights fail during a parallel setup, the runtime image pull is cancelled and the weights error surfaces.
 img_saw_cancel = threading.Event()
-def fail_weights(rid_, files_, roles_, seed_, prog_, cancel=None):
+def fail_weights(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   raise a.LocalError("HF exploded")
 def wait_cancel_img(img_, prog_, expected_layers=None, rid=None, cancel=None):
   if cancel and cancel.wait(3):
@@ -2374,7 +2499,7 @@ a.clear_installing(rid)
 
 # If the image pull fails during a parallel setup, weights are cancelled and the pull error surfaces.
 weights_saw_cancel = threading.Event()
-def wait_cancel_weights(rid_, files_, roles_, seed_, prog_, cancel=None):
+def wait_cancel_weights(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   if cancel and cancel.wait(3):
     weights_saw_cancel.set()
     raise a._Cancelled()
