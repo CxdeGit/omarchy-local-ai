@@ -451,7 +451,7 @@ with patch.object(a, "TTM_PAGES_LIMIT", str(drm / "no-limit")), \
   arc_card = a.intel_gpus(64, str(drm))
 check("an Arc card on xe is a discrete GPU judged by the VRAM xe reports, beside the unified iGPU",
       [(g["render_node"], g["unified"], g["memory_gib"], g.get("vram_class"), g.get("pdev")) for g in arc_card] == [
-        ("/dev/dri/renderD128", True, 48, None, None), ("/dev/dri/renderD129", False, 11.93, 12, "0000:03:00.0")]
+        ("/dev/dri/renderD128", True, 48, None, "0000:00:02.0"), ("/dev/dri/renderD129", False, 11.93, 12, "0000:03:00.0")]
       and a.discrete_gpu(arc_card[1]) and not a.discrete_gpu(arc_card[0]), str(arc_card))
 with patch.object(a, "xe_vram", return_value=(int(11.93 * 2**30), 2**29)), patch.object(a, "meminfo", return_value={"MemAvailable": 40 * 2**30}):
   check("free memory on an Arc card is the VRAM xe reports less what it reports used",
@@ -473,7 +473,8 @@ check("an Arc 140V (Lunar Lake 0x64a0) is named intel-arc-140v", [(g["family"], 
 (drm / "devices" / "0000:00:02.0" / "device").write_text("0x6420\n")
 with patch.object(a, "TTM_PAGES_LIMIT", str(drm / "no-limit")):
   lunar = a.intel_gpus(64, str(drm))
-check("integrated graphics on xe with no name of its own is named by its device id", [g["family"] for g in lunar] == ["intel-xe-6420"])
+check("integrated graphics on xe with no name of its own is named by its device id",
+      [g["family"] for g in lunar] == ["intel-xe-6420"] and lunar[0].get("pdev") == "0000:00:02.0", str(lunar))
 (drm / "devices" / "0000:00:02.0" / "driver").unlink()
 (drm / "devices" / "0000:00:02.0" / "driver").symlink_to(drm / "drivers" / "i915")
 check("integrated graphics on the older i915 driver is no GPU", a.intel_gpus(64, str(drm)) == [])
@@ -502,6 +503,7 @@ amd_card = found_amd[-1]
 check("a discrete AMD card is judged by its own VRAM, classed by vram_class, while APUs keep VRAM plus GTT",
       (amd_card["unified"], amd_card["memory_gib"], amd_card["max_memory_gib"], amd_card["vram_class"]) == (False, 24.0, 24.0, 24)
       and amd_card["pdev"] == os.path.basename(os.path.realpath(amd_drm / "renderD131" / "device"))
+      and found_amd[1].get("pdev") == os.path.basename(os.path.realpath(amd_drm / "renderD130" / "device"))
       and found_amd[1]["memory_gib"] == 60.5 and "vram_class" not in found_amd[1], str(found_amd))
 check("a discrete AMD card is a discrete GPU and an APU is not",
       a.discrete_gpu(amd_card) and not a.discrete_gpu(found_amd[1]) and a.gpu_memory_class({"ram_class": 32}, amd_card) == ("vram_class", 24))
@@ -964,11 +966,11 @@ def fleet_planned(frees, busy=(), needs=None, running=(), fleet=None, runtimes=N
        patch.object(a, "unit_props", side_effect=lambda rid, *names: {"ControlGroup": f"/cg/{rid}"} if (held and rid in held) or (uma_held and rid in uma_held) else {}), \
        patch.object(a, "_anon_gtt_bytes", side_effect=lambda cg, *args, **kwargs: (((held or {}).get(cg.rsplit("/", 1)[-1], 0) * 2**30, []) if cg else (0, []))), \
        patch.object(a, "_uma_vram_free_gib", side_effect=lambda gpu, *args, **kwargs: uma or 0.0), \
-       patch.object(a, "gpu_held_vram_bytes", side_effect=lambda cg, gpu, *args, **kwargs: (uma_held or {}).get(cg.rsplit("/", 1)[-1], 0) * 2**30 if cg else 0), \
+       patch.object(a, "drm_held_vram_bytes", side_effect=lambda cg, pdev, *args, **kwargs: (uma_held or {}).get(cg.rsplit("/", 1)[-1], 0) * 2**30 if cg and pdev else 0), \
        patch.object(a, "drives_display", side_effect=lambda card: card["render_node"] == "/dev/dri/renderD128"), \
        patch.object(a, "card_busy_percent", side_effect=lambda card: 90 if card["render_node"] in busy else 0):
     return a.fleet_plan(SimpleNamespace(), profile or rx_profile, fleet_preset)
-halo_fleet = {"gpus": [{"vendor": "amd", "family": "amd-strix-halo", "unified": True, "memory_gib": 64.0, "render_node": "/dev/dri/renderD128"}]}
+halo_fleet = {"gpus": [{"vendor": "amd", "family": "amd-strix-halo", "unified": True, "memory_gib": 64.0, "render_node": "/dev/dri/renderD128", "pdev": "0000:64:00.0"}]}
 halo_again = fleet_planned({"/dev/dri/renderD128": 20.0}, running=("lead", "worker"), profile=halo_fleet)
 check("a fleet running on a unified GPU gives its memory back to be placed again", halo_again["fits"], str(halo_again["reason"]))
 # The live reading already left out what a restarting member held, so the plan gives back what it

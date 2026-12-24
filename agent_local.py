@@ -444,6 +444,9 @@ def amd_gpus(kfd_root="/sys/class/kfd/kfd/topology/nodes", drm_root="/sys/class/
       "unified": unified,
       "memory_gib": round(gib(vram + gtt if unified else vram), 2),
       "sysfs": device,
+      # A card's PCI address, which fdinfo's drm-pdev carries: a discrete card holds a model in
+      # its own VRAM, an APU in the BIOS-carved UMA VRAM, and both are found by this address.
+      "pdev": os.path.basename(os.path.realpath(device)),
     }
     if not unified:
       # A discrete card holds a model in its own VRAM, like a discrete NVIDIA card: what spills
@@ -452,7 +455,6 @@ def amd_gpus(kfd_root="/sys/class/kfd/kfd/topology/nodes", drm_root="/sys/class/
         "memory_gib": card["vram_gib"],
         "max_memory_gib": card["vram_gib"],
         "vram_class": vram_class(card["vram_gib"]),
-        "pdev": os.path.basename(os.path.realpath(device)),
       })
     gpus.append(card)
   return gpus
@@ -547,6 +549,7 @@ def intel_gpus(ram_gib, drm_root="/sys/class/drm"):
       "unified": True,
       "memory_gib": round(memory, 2),
       "sysfs": "",
+      "pdev": address,
     })
   return gpus
 
@@ -6491,9 +6494,9 @@ FDINFO_VRAM_KEYS = ("drm-memory-vram", "drm-resident-vram0")
 
 
 def drm_held_vram_bytes(cgroup, pdev, cgroup_root="/sys/fs/cgroup", proc="/proc"):
-  """Discrete AMD or Intel VRAM held by the processes of one cgroup on the card at PCI address
-  `pdev`, from each GPU client's VRAM in fdinfo, counted once per client however many descriptors
-  share it."""
+  """AMD or Intel VRAM held by the processes of one cgroup on the card at PCI address `pdev` -- a
+  discrete card's own VRAM, or the BIOS-carved UMA VRAM of a unified one -- from each GPU client's
+  VRAM in fdinfo, counted once per client however many descriptors share it."""
   base = os.path.join(cgroup_root, cgroup.lstrip("/"))
   clients = {}
   for folder, _, files in os.walk(base):
@@ -6517,7 +6520,8 @@ def drm_held_vram_bytes(cgroup, pdev, cgroup_root="/sys/fs/cgroup", proc="/proc"
 
 
 def gpu_held_vram_bytes(cgroup, gpu):
-  """The VRAM one cgroup holds on a discrete GPU, from the driver of its vendor."""
+  """The VRAM one cgroup holds on a GPU -- a card's own VRAM, or the UMA VRAM of a unified one --
+  from the driver of its vendor."""
   if gpu.get("cards"):
     return sum(gpu_held_vram_bytes(cgroup, card) for card in gpu["cards"])
   if gpu.get("vendor") in ("amd", "intel"):
